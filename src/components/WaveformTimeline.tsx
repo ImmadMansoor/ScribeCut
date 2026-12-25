@@ -14,10 +14,6 @@ interface WaveformTimelineProps {
   onSeekSource: (sourceTime: number) => void
 }
 
-/**
- * Pro interactive waveform timeline powered by WaveSurfer.js (MIT) + RegionsPlugin.
- * Displays kept audio in crisp white/lime and cut regions in translucent violet (#7F3AED).
- */
 export function WaveformTimeline({
   videoUrl,
   peaks,
@@ -34,7 +30,6 @@ export function WaveformTimeline({
 
   onSeekRef.current = onSeekSource
 
-  // Initialize WaveSurfer instance when media loads
   useEffect(() => {
     const el = containerRef.current
     if (!el || !videoUrl || duration <= 0) return
@@ -44,7 +39,7 @@ export function WaveformTimeline({
 
     const ws = WaveSurfer.create({
       container: el,
-      height: 58,
+      height: 54,
       waveColor: '#52525b',
       progressColor: '#C6FF34',
       cursorColor: '#FFFFFF',
@@ -61,7 +56,6 @@ export function WaveformTimeline({
       plugins: [regions],
     })
 
-    // Keep WaveSurfer muted — VideoPreview owns audio playback
     ws.setMuted(true)
 
     ws.on('interaction', (newTime: number) => {
@@ -77,7 +71,6 @@ export function WaveformTimeline({
     }
   }, [videoUrl, peaks, duration])
 
-  // Sync cut regions in #7F3AED Violet whenever tokens change
   useEffect(() => {
     const regions = regionsRef.current
     if (!regions) return
@@ -88,14 +81,13 @@ export function WaveformTimeline({
       regions.addRegion({
         start: t.start,
         end: t.end,
-        color: 'rgba(127, 58, 237, 0.42)',
+        color: 'rgba(127, 58, 237, 0.45)',
         drag: false,
         resize: false,
       })
     }
   }, [tokens])
 
-  // Sync WaveSurfer playhead with VideoPreview sourceTime
   useEffect(() => {
     const ws = wsRef.current
     if (!ws || duration <= 0) return
@@ -105,7 +97,6 @@ export function WaveformTimeline({
     }
   }, [currentSourceTime, duration])
 
-  // Apply zoom
   useEffect(() => {
     const ws = wsRef.current
     if (!ws) return
@@ -117,10 +108,10 @@ export function WaveformTimeline({
   }, [zoom])
 
   return (
-    <div className="bg-black px-4 py-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+    <div className="bg-[#060609] border border-white/15 rounded-[22px_4px_22px_4px] px-4 py-2.5 overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
         <div className="flex items-center gap-3">
-          <span className="font-mono-tech text-[11px] font-bold text-[#7F3AED]">
+          <span className="font-mono-tech text-[11px] font-bold px-1.5 py-0.5 bg-[#7F3AED] text-white">
             04
           </span>
           <span className="font-display font-bold text-xs uppercase tracking-wider text-white">
@@ -140,7 +131,7 @@ export function WaveformTimeline({
               type="button"
               onClick={() => setZoom((z) => Math.max(0, z - 40))}
               title="Zoom out waveform"
-              className="p-1 border border-[#222229] hover:border-white text-zinc-400 hover:text-white cursor-pointer"
+              className="p-1 border border-white/15 hover:border-[#C6FF34] text-zinc-400 hover:text-white cursor-pointer"
             >
               <ZoomOut className="w-3 h-3" />
             </button>
@@ -148,21 +139,24 @@ export function WaveformTimeline({
               type="button"
               onClick={() => setZoom((z) => Math.min(240, z + 40))}
               title="Zoom in waveform"
-              className="p-1 border border-[#222229] hover:border-white text-zinc-400 hover:text-white cursor-pointer"
+              className="p-1 border border-white/15 hover:border-[#C6FF34] text-zinc-400 hover:text-white cursor-pointer"
             >
               <ZoomIn className="w-3 h-3" />
             </button>
           </div>
           <span className="font-mono-tech text-[11px] text-zinc-400">
-            SRC <span className="text-white">{formatTime(currentSourceTime)}</span> /{' '}
+            SRC <span className="text-[#C6FF34] font-bold">{formatTime(currentSourceTime)}</span> /{' '}
             {formatTime(duration)}
           </span>
         </div>
       </div>
 
+      {/* Horizon 303 Hairline Ruler Ticks */}
+      <div className="h-2.5 w-full ruler-ticks mb-1 opacity-75" />
+
       <div
         ref={containerRef}
-        className="w-full bg-[#08080B] border border-[#222229] px-1 py-0.5 overflow-x-auto"
+        className="w-full bg-black border border-white/12 px-1 py-0.5 overflow-x-auto"
       />
     </div>
   )

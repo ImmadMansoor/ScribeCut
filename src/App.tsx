@@ -1,5 +1,6 @@
 import { ArrowLeft, Film, Loader2, Scissors } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { LightningBolt } from './components/EditorialDecor'
 import { LandingDropzone } from './components/LandingDropzone'
 import { StyleSidebar } from './components/StyleSidebar'
 import { TranscriptEditor } from './components/TranscriptEditor'
@@ -22,6 +23,7 @@ import {
 import type {
   AudioAnalysis,
   CaptionSettings,
+  ComputeDevice,
   ExportProgress,
   FramingSettings,
   SilenceSettings,
@@ -74,6 +76,7 @@ export default function App() {
   const [modelId, setModelId] = useState<WhisperModelId>(
     'onnx-community/whisper-tiny.en_timestamped'
   )
+  const [computeDevice, setComputeDevice] = useState<ComputeDevice>('auto')
   const [transcription, setTranscription] = useState<TranscriptionProgress>({
     status: 'idle',
     percent: 0,
@@ -94,6 +97,7 @@ export default function App() {
   } | null>(null)
 
   const workerRef = useRef<Worker | null>(null)
+  const jobIdRef = useRef(0)
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
@@ -102,12 +106,19 @@ export default function App() {
     }, 3500)
   }, [])
 
+  const terminateWorker = useCallback(() => {
+    if (workerRef.current) {
+      workerRef.current.terminate()
+      workerRef.current = null
+    }
+  }, [])
+
   useEffect(() => {
     return () => {
       if (videoUrl) URL.revokeObjectURL(videoUrl)
-      workerRef.current?.terminate()
+      terminateWorker()
     }
-  }, [videoUrl])
+  }, [videoUrl, terminateWorker])
 
   const commitTokens = useCallback(
     (updater: (prev: TranscriptToken[]) => TranscriptToken[]) => {
@@ -145,30 +156,101 @@ export default function App() {
     })
   }, [])
 
+  const handleCancelTranscribe = useCallback(() => {
+    jobIdRef.current++
+    terminateWorker()
+    setTranscription({ status: 'idle', percent: 0, message: '' })
+    showToast('Transcription stopped')
+  }, [terminateWorker, showToast])
+
   const runWhisperTranscription = useCallback(
     (
       pcm16k: Float32Array,
       selectedModel: WhisperModelId,
+      selectedDevice: ComputeDevice,
       currentAnalysis: AudioAnalysis,
       currentSilence: SilenceSettings
     ) => {
-      if (!workerRef.current) {
-        workerRef.current = new Worker(
-          new URL('./workers/whisperWorker.ts', import.meta.url),
-          { type: 'module' }
-        )
-      }
-      const worker = workerRef.current
+      // Always terminate any previous busy/stalled worker before starting a new job
+      terminateWorker()
+      const currentJobId = ++jobIdRef.current
 
       setTranscription({
         status: 'loading-model',
-        percent: 5,
-        message: 'Preparing local Whisper engine...',
+        percent: 4,
+        message: 'Booting local Whisper Web Worker...',
       })
 
+      let worker: Worker
+      try {
+        worker = new Worker(
+          new URL('./workers/whisperWorker.ts', import.meta.url),
+          { type: 'module' }
+        )
+      } catch (err) {
+        setTranscription({
+          status: 'error',
+          percent: 0,
+          message: err instanceof Error ? err.message : 'Failed to start Web Worker',
+        })
+        return
+      }
+
+      workerRef.current = worker
+
+      // Safety watchdog if worker module fails to load within 12s
+      let workerBooted = false
+      const bootTimer = window.setTimeout(() => {
+        if (!workerBooted && jobIdRef.current === currentJobId) {
+          terminateWorker()
+          setTranscription({
+            status: 'error',
+            percent: 0,
+            message: 'Whisper worker timed out while booting. Click Transcribe AI to retry.',
+          })
+        }
+      }, 12000)
+
+      worker.onerror = (ev) => {
+        window.clearTimeout(bootTimer)
+        if (jobIdRef.current !== currentJobId) return
+        terminateWorker()
+        setTranscription({
+          status: 'error',
+          percent: 0,
+          message: ev.message || 'Web Worker crashed while loading Whisper.',
+        })
+      }
+
+      worker.onmessageerror = () => {
+        window.clearTimeout(bootTimer)
+        if (jobIdRef.current !== currentJobId) return
+        setTranscription({
+          status: 'error',
+          percent: 0,
+          message: 'Worker message deserialization failed.',
+        })
+      }
+
       worker.onmessage = (event: MessageEvent) => {
+        if (jobIdRef.current !== currentJobId) return
         const data = event.data
+
+        if (data.type === 'ready') {
+          workerBooted = true
+          window.clearTimeout(bootTimer)
+          worker.postMessage({
+            type: 'transcribe',
+            audio: pcm16k,
+            modelId: selectedModel,
+            device: selectedDevice,
+          })
+          return
+        }
+
         if (data.type === 'progress') {
+          workerBooted = true
+          window.clearTimeout(bootTimer)
           setTranscription({
             status: data.status,
             percent: data.percent,
@@ -176,6 +258,7 @@ export default function App() {
             device: data.device,
           })
         } else if (data.type === 'complete') {
+          window.clearTimeout(bootTimer)
           const words: RawWordChunk[] = data.words
           setRawWords(words)
           const silences = detectSilences(
@@ -201,6 +284,7 @@ export default function App() {
           })
           showToast(`Transcribed ${words.length} words offline!`)
         } else if (data.type === 'error') {
+          window.clearTimeout(bootTimer)
           setTranscription({
             status: 'error',
             percent: 0,
@@ -208,18 +292,14 @@ export default function App() {
           })
         }
       }
-
-      worker.postMessage({
-        type: 'transcribe',
-        audio: pcm16k,
-        modelId: selectedModel,
-      })
     },
-    [showToast]
+    [terminateWorker, showToast]
   )
 
   const loadMediaFile = useCallback(
     async (selectedFile: File, autoTranscribe = false) => {
+      jobIdRef.current++
+      terminateWorker()
       setAnalyzing(true)
       setIsPlaying(false)
       setSelectedId(null)
@@ -252,7 +332,7 @@ export default function App() {
         setCurrentSourceTime(0)
 
         if (autoTranscribe) {
-          runWhisperTranscription(audio.pcm16k, modelId, audio, silence)
+          runWhisperTranscription(audio.pcm16k, modelId, computeDevice, audio, silence)
         }
       } catch (err) {
         showToast(
@@ -264,7 +344,7 @@ export default function App() {
         setAnalyzing(false)
       }
     },
-    [videoUrl, silence, modelId, runWhisperTranscription, showToast]
+    [videoUrl, silence, modelId, computeDevice, runWhisperTranscription, terminateWorker, showToast]
   )
 
   const handleLoadDemo = useCallback(async () => {
@@ -443,26 +523,38 @@ export default function App() {
   const baseName = file.name.replace(/\.[^.]+$/, '')
 
   return (
-    <div className="h-screen flex flex-col bg-black text-white overflow-hidden">
-      {/* Studio Top Bar */}
-      <header className="h-14 px-4 border-b border-[#222229] bg-black flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+    <div className="h-screen flex flex-col bg-black text-white overflow-hidden relative">
+      {/* Subtle full-bleed film grain across studio */}
+      <div className="pointer-events-none fixed inset-0 film-grain z-40" />
+
+      {/* Studio Top Bar with ElevenLabs Directional Motion-Blur Strip + Intersecting Lightning */}
+      <header className="relative h-14 px-4 border-b border-white/15 bg-black flex items-center justify-between gap-3 shrink-0 overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 studio-header-blur opacity-85" />
+        <div className="pointer-events-none absolute inset-0 halftone-dots opacity-[0.14]" />
+        <LightningBolt
+          className="pointer-events-none absolute right-52 -top-4 h-24 opacity-20 rotate-[14deg]"
+          fill="#FFFFFF"
+        />
+
+        <div className="relative z-10 flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={() => {
+              jobIdRef.current++
+              terminateWorker()
               setIsPlaying(false)
               setFile(null)
               setVideoUrl(null)
               setAnalysis(null)
             }}
-            className="p-2 border border-[#222229] hover:border-white text-zinc-400 hover:text-white transition-colors cursor-pointer"
+            className="p-2 asymm-pill border border-white/20 bg-black/70 hover:border-[#C6FF34] text-zinc-300 hover:text-white transition-colors cursor-pointer"
             title="Open another video"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
 
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 bg-[#C6FF34] text-black flex items-center justify-center">
+            <div className="w-7 h-7 asymm-pill bg-[#C6FF34] text-black flex items-center justify-center">
               <Scissors className="w-4 h-4 stroke-[2.5]" />
             </div>
             <span className="font-display font-bold text-base uppercase tracking-tight text-white">
@@ -470,21 +562,21 @@ export default function App() {
             </span>
           </div>
 
-          <span className="text-[#2E2E38]">/</span>
-          <span className="font-mono-tech text-xs text-zinc-300 truncate max-w-[200px] sm:max-w-xs">
+          <span className="text-white/30">/</span>
+          <span className="font-mono-tech text-xs text-white/90 truncate max-w-[200px] sm:max-w-xs">
             {file.name}
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
-          <span className="hidden md:inline-block font-mono-tech text-[10px] uppercase tracking-widest text-zinc-400 border border-[#222229] px-2.5 py-1">
-            LOCAL WEBGPU ENGINE
+        <div className="relative z-10 flex items-center gap-3">
+          <span className="hidden md:inline-block font-mono-tech text-[10px] uppercase tracking-widest text-white/90 bg-black/65 border border-white/20 px-3 py-1 asymm-pill backdrop-blur-md">
+            LOCAL {transcription.device ? transcription.device.toUpperCase() : 'GPU/CPU'} ENGINE
           </span>
           <button
             type="button"
             disabled={exportProgress.active || analyzing}
             onClick={handleExportMp4}
-            className="px-4 py-2 bg-[#C6FF34] hover:bg-[#d5ff66] disabled:opacity-50 text-black font-bold text-xs uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="px-4 py-2 asymm-pill bg-[#C6FF34] hover:bg-white disabled:opacity-50 text-black font-display font-bold text-xs uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors shadow-[0_0_24px_rgba(198,255,52,0.35)] cursor-pointer"
           >
             {exportProgress.active ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -498,17 +590,18 @@ export default function App() {
         </div>
       </header>
 
-      {/* Architectural Hairline Grid Workspace */}
+      {/* Main Studio Asymmetric Workspace */}
       {analyzing || !analysis ? (
-        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-zinc-400 bg-black">
-          <Loader2 className="w-8 h-8 text-[#C6FF34] animate-spin" />
-          <p className="font-mono-tech text-xs uppercase tracking-widest text-white">
-            Analyzing audio waveform &amp; silence regions...
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-zinc-400 bg-black relative">
+          <div className="pointer-events-none absolute inset-0 editorial-blur-canvas opacity-35" />
+          <Loader2 className="relative z-10 w-8 h-8 text-[#C6FF34] animate-spin" />
+          <p className="relative z-10 font-mono-tech text-xs uppercase tracking-widest text-white">
+            Decoding audio waveform &amp; silence regions...
           </p>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col bg-[#222229] gap-[1px]">
-          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-[1px] bg-[#222229]">
+        <div className="flex-1 min-h-0 flex flex-col p-2.5 gap-2.5 bg-black">
+          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2.5">
             {/* 01 / Transcript */}
             <div className="lg:col-span-5 min-h-0">
               <TranscriptEditor
@@ -518,10 +611,19 @@ export default function App() {
                 selectedId={selectedId}
                 transcription={transcription}
                 modelId={modelId}
+                computeDevice={computeDevice}
                 onModelChange={setModelId}
+                onComputeDeviceChange={setComputeDevice}
                 onStartTranscribe={() =>
-                  runWhisperTranscription(analysis.pcm16k, modelId, analysis, silence)
+                  runWhisperTranscription(
+                    analysis.pcm16k,
+                    modelId,
+                    computeDevice,
+                    analysis,
+                    silence
+                  )
                 }
+                onCancelTranscribe={handleCancelTranscribe}
                 onImportSrt={handleImportSrt}
                 onSelectToken={(tok) => {
                   setSelectedId(tok.id)
@@ -604,9 +706,9 @@ export default function App() {
         </div>
       )}
 
-      {/* High-Contrast Studio Toast */}
+      {/* High-Contrast Asymmetric Toast */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 bg-[#C6FF34] text-black border-2 border-black font-mono-tech text-xs font-bold uppercase tracking-wide shadow-2xl">
+        <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 asymm-pill bg-[#C6FF34] text-black border-2 border-black font-mono-tech text-xs font-bold uppercase tracking-wide shadow-[0_0_24px_rgba(198,255,52,0.5)]">
           {toast}
         </div>
       )}

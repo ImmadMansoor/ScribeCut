@@ -29,12 +29,124 @@
   font-family: 'JetBrains Mono', monospace;
 }
 
-/* Crisp studio range inputs */
+/* ElevenLabs-inspired directional motion blur + warm-to-cool + violet/lime full-bleed canvas */
+@keyframes driftBlur {
+  0% {
+    transform: skewX(-20deg) scale(1.16) translate3d(-2%, -1%, 0);
+  }
+  50% {
+    transform: skewX(-16deg) scale(1.22) translate3d(2%, 1.5%, 0);
+  }
+  100% {
+    transform: skewX(-20deg) scale(1.16) translate3d(-2%, -1%, 0);
+  }
+}
+
+.editorial-blur-canvas {
+  background:
+    radial-gradient(ellipse 62% 52% at 14% 28%, rgba(127, 58, 237, 0.92), transparent 62%),
+    radial-gradient(ellipse 48% 58% at 86% 24%, rgba(198, 255, 52, 0.72), transparent 58%),
+    radial-gradient(ellipse 52% 45% at 62% 84%, rgba(255, 98, 45, 0.45), transparent 62%),
+    radial-gradient(ellipse 50% 60% at 24% 88%, rgba(36, 94, 255, 0.42), transparent 64%),
+    linear-gradient(125deg, #000000 0%, #140826 42%, #081204 100%);
+  filter: blur(52px) saturate(1.25);
+  animation: driftBlur 16s ease-in-out infinite;
+}
+
+.studio-header-blur {
+  background:
+    radial-gradient(ellipse 35% 180% at 12% 50%, rgba(127, 58, 237, 0.72), transparent 70%),
+    radial-gradient(ellipse 28% 180% at 82% 50%, rgba(198, 255, 52, 0.45), transparent 70%),
+    radial-gradient(ellipse 24% 160% at 52% 50%, rgba(255, 94, 58, 0.25), transparent 70%),
+    #000000;
+  filter: blur(22px) saturate(1.2);
+  transform: skewX(-22deg) scale(1.2);
+}
+
+/* Tactile SVG Film Grain Overlay */
+.film-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.9'/%3E%3C/svg%3E");
+  opacity: 0.085;
+  mix-blend-mode: overlay;
+  pointer-events: none;
+}
+
+/* Halftone Dot-Matrix Texture (DO SCIENCE + FHG inspiration) */
+.halftone-dots {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.32) 1.15px, transparent 1.15px);
+  background-size: 8px 8px;
+}
+
+.halftone-lime-burst {
+  background-image: radial-gradient(rgba(198, 255, 52, 0.55) 1.6px, transparent 1.6px);
+  background-size: 9px 9px;
+  mask-image: radial-gradient(circle at center, black 10%, transparent 72%);
+  -webkit-mask-image: radial-gradient(circle at center, black 10%, transparent 72%);
+}
+
+.halftone-violet-burst {
+  background-image: radial-gradient(rgba(127, 58, 237, 0.72) 1.6px, transparent 1.6px);
+  background-size: 9px 9px;
+  mask-image: radial-gradient(circle at center, black 12%, transparent 74%);
+  -webkit-mask-image: radial-gradient(circle at center, black 12%, transparent 74%);
+}
+
+/* Horizon 303 Hairline Ruler Tick Marks */
+.ruler-ticks {
+  background-image:
+    repeating-linear-gradient(
+      to right,
+      rgba(255, 255, 255, 0.42) 0px,
+      rgba(255, 255, 255, 0.42) 1px,
+      transparent 1px,
+      transparent 40px
+    ),
+    repeating-linear-gradient(
+      to right,
+      rgba(255, 255, 255, 0.16) 0px,
+      rgba(255, 255, 255, 0.16) 1px,
+      transparent 1px,
+      transparent 8px
+    );
+  background-size: 100% 10px, 100% 5px;
+  background-repeat: no-repeat;
+  background-position: bottom left, bottom left;
+}
+
+/* Horizon 303 Unconventional Asymmetric Curves */
+.asymm-hero-drop {
+  border-radius: 56px 8px 64px 8px;
+}
+
+.asymm-panel {
+  border-radius: 26px 4px 26px 4px;
+}
+
+.asymm-pill {
+  border-radius: 999px 6px 999px 6px;
+}
+
+.asymm-ticket {
+  border-radius: 999px 6px 36px 6px;
+}
+
+@keyframes slowSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin-slow {
+  animation: slowSpin 26s linear infinite;
+}
+
 input[type='range'] {
   accent-color: #C6FF34;
 }
 
-/* Minimal industrial scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -46,6 +158,7 @@ input[type='range'] {
 
 ::-webkit-scrollbar-thumb {
   background: #27272e;
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {

@@ -84,6 +84,8 @@ export type WhisperModelId =
   | 'onnx-community/whisper-tiny.en_timestamped'
   | 'onnx-community/whisper-base_timestamped'
 
+export type ComputeDevice = 'auto' | 'webgpu' | 'wasm'
+
 export interface TranscriptionProgress {
   status: 'idle' | 'loading-model' | 'transcribing' | 'done' | 'error'
   percent: number

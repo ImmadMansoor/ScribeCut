@@ -32,13 +32,13 @@ interface StyleSidebarProps {
 }
 
 const COLOR_SWATCHES = [
-  '#C6FF34', // ScribeCut Acid Lime
-  '#facc15', // Hormozi Yellow
-  '#7F3AED', // Electric Violet
-  '#34d399', // Submagic Emerald
-  '#fb923c', // MrBeast Orange
-  '#22d3ee', // Cyber Cyan
-  '#FFFFFF', // Pure White
+  '#C6FF34',
+  '#facc15',
+  '#7F3AED',
+  '#34d399',
+  '#fb923c',
+  '#22d3ee',
+  '#FFFFFF',
 ]
 
 export function StyleSidebar({
@@ -57,11 +57,14 @@ export function StyleSidebar({
   const [tab, setTab] = useState<'captions' | 'cuts' | 'export'>('captions')
 
   return (
-    <div className="flex flex-col h-full bg-[#060608] overflow-hidden">
+    <div className="flex flex-col h-full bg-[#060609] asymm-panel border border-white/15 overflow-hidden relative">
+      {/* Subtle halftone lime accent at bottom-right */}
+      <div className="pointer-events-none absolute bottom-0 right-0 w-36 h-36 halftone-lime-burst opacity-25" />
+
       {/* Module Header + Tabs */}
-      <div className="border-b border-[#222229] bg-black">
-        <div className="px-4 py-2.5 flex items-center gap-2.5 border-b border-[#18181F]">
-          <span className="font-mono-tech text-[11px] font-bold text-[#7F3AED]">
+      <div className="relative z-10 border-b border-white/12 bg-black/80">
+        <div className="px-4 py-2.5 flex items-center gap-2.5 border-b border-white/10">
+          <span className="font-mono-tech text-[11px] font-bold px-1.5 py-0.5 bg-[#7F3AED] text-white">
             03
           </span>
           <h2 className="font-display font-bold text-sm uppercase tracking-wider text-white">
@@ -81,7 +84,7 @@ export function StyleSidebar({
               onClick={() => setTab(item.id)}
               className={`py-2.5 px-2 font-mono-tech text-[11px] font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
                 tab === item.id
-                  ? 'border-[#C6FF34] text-[#C6FF34] bg-[#0D0D12]'
+                  ? 'border-[#C6FF34] text-[#C6FF34] bg-[#7F3AED]/15'
                   : 'border-transparent text-zinc-400 hover:text-white'
               }`}
             >
@@ -93,10 +96,10 @@ export function StyleSidebar({
       </div>
 
       {/* Tab Body */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-5">
+      <div className="relative z-10 flex-1 overflow-y-auto p-4 space-y-5">
         {tab === 'captions' && (
           <>
-            <div className="flex items-center justify-between border border-[#222229] bg-black px-3 py-2.5">
+            <div className="flex items-center justify-between border border-white/15 bg-black px-3 py-2.5 rounded-[14px_4px_14px_4px]">
               <span className="font-mono-tech text-[11px] uppercase font-bold text-white">
                 Burned-In Captions
               </span>
@@ -105,12 +108,12 @@ export function StyleSidebar({
                 onClick={() =>
                   onCaptionsChange({ ...captions, enabled: !captions.enabled })
                 }
-                className={`w-10 h-5 transition-colors p-0.5 cursor-pointer ${
-                  captions.enabled ? 'bg-[#C6FF34]' : 'bg-[#27272e]'
+                className={`w-10 h-5 asymm-pill transition-colors p-0.5 cursor-pointer ${
+                  captions.enabled ? 'bg-[#C6FF34]' : 'bg-white/15'
                 }`}
               >
                 <div
-                  className={`w-4 h-4 transition-transform ${
+                  className={`w-4 h-4 rounded-full transition-transform ${
                     captions.enabled
                       ? 'translate-x-5 bg-black'
                       : 'translate-x-0 bg-zinc-400'
@@ -140,10 +143,10 @@ export function StyleSidebar({
                           uppercase: p.defaultUppercase,
                         })
                       }
-                      className={`p-2.5 text-left border transition-colors bg-black cursor-pointer ${
+                      className={`p-2.5 text-left border rounded-[16px_4px_16px_4px] transition-all bg-black cursor-pointer ${
                         active
-                          ? 'border-[#C6FF34] bg-[#C6FF34]/10'
-                          : 'border-[#222229] hover:border-[#7F3AED]'
+                          ? 'border-[#C6FF34] bg-[#C6FF34]/12 shadow-[0_0_16px_rgba(198,255,52,0.18)]'
+                          : 'border-white/15 hover:border-[#7F3AED]'
                       }`}
                     >
                       <div className="font-display text-xs font-bold uppercase text-white">
@@ -169,10 +172,10 @@ export function StyleSidebar({
                     key={hex}
                     type="button"
                     onClick={() => onCaptionsChange({ ...captions, activeColor: hex })}
-                    className={`w-6 h-6 border transition-transform cursor-pointer ${
+                    className={`w-6 h-6 rounded-[8px_2px_8px_2px] border transition-transform cursor-pointer ${
                       captions.activeColor === hex
                         ? 'scale-110 border-white ring-2 ring-[#7F3AED]'
-                        : 'border-[#2E2E38] hover:scale-105'
+                        : 'border-white/25 hover:scale-105'
                     }`}
                     style={{ backgroundColor: hex }}
                   />
@@ -237,8 +240,7 @@ export function StyleSidebar({
               </div>
             </div>
 
-            {/* Toggles */}
-            <div className="space-y-2.5 pt-3 border-t border-[#222229]">
+            <div className="space-y-2.5 pt-3 border-t border-white/12">
               <label className="flex items-center justify-between text-xs text-zinc-200 cursor-pointer">
                 <span>ALL CAPS Text</span>
                 <input
@@ -268,7 +270,7 @@ export function StyleSidebar({
         {tab === 'cuts' && (
           <>
             <div className="space-y-4">
-              <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#7F3AED]">
+              <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#C6FF34]">
                 Silence Detector
               </div>
 
@@ -331,8 +333,8 @@ export function StyleSidebar({
               </div>
             </div>
 
-            <div className="space-y-4 pt-4 border-t border-[#222229]">
-              <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#7F3AED]">
+            <div className="space-y-4 pt-4 border-t border-white/12">
+              <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#C6FF34]">
                 Framing &amp; Jump Cuts
               </div>
 
@@ -400,7 +402,7 @@ export function StyleSidebar({
 
         {tab === 'export' && (
           <div className="space-y-3">
-            <div className="border border-[#7F3AED] bg-[#7F3AED]/12 p-3.5">
+            <div className="border border-[#7F3AED] bg-[#7F3AED]/15 rounded-[18px_4px_18px_4px] p-3.5">
               <div className="font-display text-xs font-bold uppercase text-white mb-1">
                 Local Render • Zero Watermarks
               </div>
@@ -414,7 +416,7 @@ export function StyleSidebar({
               type="button"
               disabled={exportProgress.active}
               onClick={onExportMp4}
-              className="w-full py-3 px-4 bg-[#C6FF34] hover:bg-[#d5ff66] disabled:opacity-50 text-black font-bold text-sm uppercase tracking-wider inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="w-full py-3.5 px-4 asymm-pill bg-[#C6FF34] hover:bg-white disabled:opacity-50 text-black font-display font-bold text-sm uppercase tracking-wider inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               {exportProgress.active ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -425,14 +427,14 @@ export function StyleSidebar({
             </button>
 
             {exportProgress.active && (
-              <div className="space-y-1.5 bg-black p-3 border border-[#222229]">
+              <div className="space-y-1.5 bg-black p-3 border border-white/15">
                 <div className="flex justify-between font-mono-tech text-[11px] text-[#C6FF34]">
                   <span>{exportProgress.stage}</span>
                   <span>{exportProgress.percent}%</span>
                 </div>
-                <div className="h-1.5 w-full bg-[#1C1C22] overflow-hidden">
+                <div className="h-1.5 w-full bg-white/10 overflow-hidden">
                   <div
-                    className="h-full bg-[#C6FF34] transition-all duration-200"
+                    className="h-full bg-gradient-to-r from-[#7F3AED] to-[#C6FF34] transition-all duration-200"
                     style={{ width: `${Math.max(4, exportProgress.percent)}%` }}
                   />
                 </div>
@@ -447,7 +449,7 @@ export function StyleSidebar({
               <button
                 type="button"
                 onClick={onExportSrt}
-                className="w-full py-2.5 px-3 bg-black hover:border-[#C6FF34] text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
+                className="w-full py-2.5 px-3 bg-black hover:border-[#C6FF34] rounded-[12px_4px_12px_4px] text-white text-xs font-semibold inline-flex items-center justify-between border border-white/15 transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
                   <Subtitles className="w-4 h-4 text-[#C6FF34]" />
@@ -459,7 +461,7 @@ export function StyleSidebar({
               <button
                 type="button"
                 onClick={onExportFcpxml}
-                className="w-full py-2.5 px-3 bg-black hover:border-[#7F3AED] text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
+                className="w-full py-2.5 px-3 bg-black hover:border-[#7F3AED] rounded-[12px_4px_12px_4px] text-white text-xs font-semibold inline-flex items-center justify-between border border-white/15 transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
                   <FileCode2 className="w-4 h-4 text-[#7F3AED]" />
@@ -471,7 +473,7 @@ export function StyleSidebar({
               <button
                 type="button"
                 onClick={onExportTxt}
-                className="w-full py-2.5 px-3 bg-black hover:border-white text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
+                className="w-full py-2.5 px-3 bg-black hover:border-white rounded-[12px_4px_12px_4px] text-white text-xs font-semibold inline-flex items-center justify-between border border-white/15 transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
                   <FileText className="w-4 h-4 text-white" />
