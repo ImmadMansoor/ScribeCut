@@ -75,7 +75,7 @@ export default function App() {
   const [modelId, setModelId] = useState<WhisperModelId>(
     'onnx-community/whisper-tiny.en_timestamped'
   )
-  const [computeDevice, setComputeDevice] = useState<ComputeDevice>('auto')
+  const [computeDevice, setComputeDevice] = useState<ComputeDevice>('wasm')
   const [transcription, setTranscription] = useState<TranscriptionProgress>({
     status: 'idle',
     percent: 0,
@@ -170,14 +170,18 @@ export default function App() {
       currentAnalysis: AudioAnalysis,
       currentSilence: SilenceSettings
     ) => {
-      // Always terminate any previous busy/stalled worker before starting a new job
+      const resolvedDevice: 'webgpu' | 'wasm' =
+        selectedDevice === 'webgpu' ? 'webgpu' : 'wasm'
+
+      // Always terminate any previous/poisoned worker before starting a fresh job
       terminateWorker()
       const currentJobId = ++jobIdRef.current
 
       setTranscription({
         status: 'loading-model',
         percent: 4,
-        message: 'Booting local Whisper Web Worker...',
+        device: resolvedDevice,
+        message: `Booting local Whisper worker (${resolvedDevice.toUpperCase()})...`,
       })
 
       let worker: Worker
@@ -197,7 +201,6 @@ export default function App() {
 
       workerRef.current = worker
 
-      // Safety watchdog if worker module fails to load within 12s
       let workerBooted = false
       const bootTimer = window.setTimeout(() => {
         if (!workerBooted && jobIdRef.current === currentJobId) {
@@ -214,6 +217,12 @@ export default function App() {
         window.clearTimeout(bootTimer)
         if (jobIdRef.current !== currentJobId) return
         terminateWorker()
+        if (resolvedDevice === 'webgpu') {
+          showToast('WebGPU crashed — automatically switching to stable CPU (WASM)')
+          setComputeDevice('wasm')
+          runWhisperTranscription(pcm16k, selectedModel, 'wasm', currentAnalysis, currentSilence)
+          return
+        }
         setTranscription({
           status: 'error',
           percent: 0,
@@ -242,7 +251,7 @@ export default function App() {
             type: 'transcribe',
             audio: pcm16k,
             modelId: selectedModel,
-            device: selectedDevice,
+            device: resolvedDevice,
           })
           return
         }
@@ -284,6 +293,20 @@ export default function App() {
           showToast(`Transcribed ${words.length} words offline!`)
         } else if (data.type === 'error') {
           window.clearTimeout(bootTimer)
+          // If WebGPU lost device, terminate poisoned worker & respawn a clean WASM worker automatically
+          if (resolvedDevice === 'webgpu') {
+            terminateWorker()
+            showToast('WebGPU lost device — retrying cleanly on CPU (WASM)...')
+            setComputeDevice('wasm')
+            runWhisperTranscription(
+              pcm16k,
+              selectedModel,
+              'wasm',
+              currentAnalysis,
+              currentSilence
+            )
+            return
+          }
           setTranscription({
             status: 'error',
             percent: 0,

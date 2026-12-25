@@ -19,7 +19,7 @@ Creators currently have to pay **$20–$35/month** (or juggle 3 separate tools) 
 - **Pro Interactive Waveform (`WaveSurfer.js`)** — Zoomable audio waveform showing kept audio and highlighted violet cut regions.
 - **Auto Framing & Punch-In Zoom** — Switch between `Auto`, `9:16`, `1:1`, and `16:9` with horizontal pan and alternating YouTube-style punch-in zoom on jump cuts.
 - **Clean Zero-Watermark Exports**:
-  - **MP4 Video** (frame-accurate H.264 + AAC via WebCodecs with 12ms audio crossfades at every cut boundary so jump cuts never click or pop)
+  - **MP4 Video** (frame-accurate H.264 + AAC via [Mediabunny](https://github.com/Vanilagy/mediabunny) + WebCodecs with 12ms audio crossfades at every cut boundary so jump cuts never click or pop)
   - **Re-Timed `.SRT` Subtitles** (aligned to your edited cuts)
   - **DaVinci Resolve / Premiere Pro / Final Cut `.FCPXML`**
   - **Clean Transcript `.TXT`**
@@ -46,7 +46,7 @@ ScribeCut is built on top of battle-tested open-source projects:
 - **UI & Build**: React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons
 - **Local AI Transcription**: [`@huggingface/transformers`](https://github.com/huggingface/transformers.js) (Apache-2.0) running ONNX Whisper (`whisper-tiny.en_timestamped` & `whisper-base_timestamped`)
 - **Waveform & Cut Regions**: [`wavesurfer.js`](https://github.com/katspaugh/wavesurfer.js) (BSD-3-Clause)
-- **Browser MP4 Muxing**: [`mp4-muxer`](https://github.com/Vanilagy/mp4-muxer) (MIT) + WebCodecs API
+- **Browser MP4 Encoding & Muxing**: [`mediabunny`](https://github.com/Vanilagy/mediabunny) (MPL-2.0) + WebCodecs API
 - **Typography**: Goldman, Space Grotesk, JetBrains Mono (Google Fonts)
 
 ---

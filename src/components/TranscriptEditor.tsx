@@ -223,9 +223,8 @@ export function TranscriptEditor({
             title="Choose GPU (WebGPU) or CPU (WASM)"
             className="bg-black border border-[#2A2A34] px-2 py-1.5 font-mono-tech text-[10px] text-[#C6FF34] focus:outline-none focus:border-[#C6FF34]"
           >
-            <option value="auto">AUTO (GPU / CPU)</option>
-            <option value="webgpu">GPU (WEBGPU)</option>
-            <option value="wasm">CPU (WASM)</option>
+            <option value="wasm">CPU (WASM • STABLE)</option>
+            <option value="webgpu">GPU (WEBGPU • BETA)</option>
           </select>
 
           {isBusy ? (

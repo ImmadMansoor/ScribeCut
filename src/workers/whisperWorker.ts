@@ -9,7 +9,6 @@ let cachedModelId: string | null = null
 let cachedDevice: 'webgpu' | 'wasm' = 'wasm'
 let cachedPipe: Transcriber | null = null
 
-// Immediately signal main thread that worker script loaded cleanly
 self.postMessage({ type: 'ready' })
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -28,17 +27,6 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   })
 }
 
-async function detectWebGpu(): Promise<boolean> {
-  try {
-    const nav = navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } }
-    if (!nav.gpu) return false
-    const adapter = await withTimeout(nav.gpu.requestAdapter(), 2500, 'WebGPU adapter check')
-    return Boolean(adapter)
-  } catch {
-    return false
-  }
-}
-
 function formatMb(bytes?: number): string {
   if (!bytes || bytes <= 0) return ''
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
@@ -46,137 +34,97 @@ function formatMb(bytes?: number): string {
 
 async function getPipeline(
   modelId: string,
-  requestedDevice: 'auto' | 'webgpu' | 'wasm'
+  targetDevice: 'webgpu' | 'wasm'
 ): Promise<Transcriber> {
-  if (
-    cachedPipe &&
-    cachedModelId === modelId &&
-    (requestedDevice === 'auto' || cachedDevice === requestedDevice)
-  ) {
+  if (cachedPipe && cachedModelId === modelId && cachedDevice === targetDevice) {
     return cachedPipe
   }
 
-  // Dispose old pipeline if switching device/model
-  if (cachedPipe) {
-    try {
-      await (cachedPipe as unknown as { dispose?: () => Promise<void> }).dispose?.()
-    } catch {
-      // ignore
-    }
-    cachedPipe = null
-  }
+  self.postMessage({
+    type: 'progress',
+    status: 'loading-model',
+    percent: 8,
+    device: targetDevice,
+    message: `Loading ${modelId.split('/').pop()} on ${targetDevice.toUpperCase()}...`,
+  })
 
-  let devicesToTry: ('webgpu' | 'wasm')[] = ['wasm']
-  if (requestedDevice === 'webgpu') {
-    devicesToTry = ['webgpu', 'wasm']
-  } else if (requestedDevice === 'auto') {
-    self.postMessage({
-      type: 'progress',
-      status: 'loading-model',
-      percent: 6,
-      message: 'Detecting WebGPU / CPU hardware...',
-    })
-    const hasGpu = await detectWebGpu()
-    devicesToTry = hasGpu ? ['webgpu', 'wasm'] : ['wasm']
-  }
+  const fileProgress = new Map<string, { loaded: number; total: number }>()
 
-  let lastError: unknown = null
+  // Official Hugging Face Transformers.js dtype per backend:
+  // - WASM (CPU): q8 (~40MB, rock-solid on 100% of machines)
+  // - WebGPU (GPU): fp32 encoder + q4 decoder (avoids GTX/Turing q8 Device Lost crashes!)
+  const dtype =
+    targetDevice === 'webgpu'
+      ? { encoder_model: 'fp32' as const, decoder_model_merged: 'q4' as const }
+      : ('q8' as const)
 
-  for (const device of devicesToTry) {
-    try {
-      self.postMessage({
-        type: 'progress',
-        status: 'loading-model',
-        percent: 8,
-        device,
-        message: `Initializing ${modelId.split('/').pop()} on ${device.toUpperCase()}...`,
-      })
+  const pipe = await withTimeout(
+    pipeline('automatic-speech-recognition', modelId, {
+      device: targetDevice,
+      dtype,
+      progress_callback: (info: {
+        status?: string
+        progress?: number
+        loaded?: number
+        total?: number
+        file?: string
+      }) => {
+        const fname = info.file ? info.file.split('/').pop() : 'weights'
+        if (info.file && typeof info.loaded === 'number' && typeof info.total === 'number') {
+          fileProgress.set(info.file, { loaded: info.loaded, total: info.total })
+        }
 
-      const fileProgress = new Map<string, { loaded: number; total: number }>()
+        let loadedSum = 0
+        let totalSum = 0
+        fileProgress.forEach((v) => {
+          loadedSum += v.loaded
+          totalSum += v.total
+        })
 
-      const pipe = await withTimeout(
-        pipeline('automatic-speech-recognition', modelId, {
-          device,
-          // q8 keeps download ~40MB and runs fast on both GTX/RTX WebGPU and CPU WASM
-          dtype: 'q8',
-          progress_callback: (info: {
-            status?: string
-            progress?: number
-            loaded?: number
-            total?: number
-            file?: string
-          }) => {
-            const fname = info.file ? info.file.split('/').pop() : 'weights'
-            if (info.file && typeof info.loaded === 'number' && typeof info.total === 'number') {
-              fileProgress.set(info.file, { loaded: info.loaded, total: info.total })
-            }
+        const pct =
+          totalSum > 0
+            ? Math.min(95, Math.max(8, Math.round((loadedSum / totalSum) * 85) + 8))
+            : typeof info.progress === 'number'
+              ? Math.min(95, Math.max(8, Math.round(info.progress)))
+              : 12
 
-            let loadedSum = 0
-            let totalSum = 0
-            fileProgress.forEach((v) => {
-              loadedSum += v.loaded
-              totalSum += v.total
-            })
+        if (info.status === 'initiate' || info.status === 'download') {
+          self.postMessage({
+            type: 'progress',
+            status: 'loading-model',
+            percent: pct,
+            device: targetDevice,
+            message: `Fetching ${fname} (${targetDevice.toUpperCase()})...`,
+          })
+        } else if (info.status === 'progress') {
+          const sizeStr =
+            totalSum > 0 ? ` • ${formatMb(loadedSum)} / ${formatMb(totalSum)}` : ''
+          self.postMessage({
+            type: 'progress',
+            status: 'loading-model',
+            percent: pct,
+            device: targetDevice,
+            message: `Downloading ${fname}${sizeStr}`,
+          })
+        } else if (info.status === 'ready') {
+          self.postMessage({
+            type: 'progress',
+            status: 'loading-model',
+            percent: 96,
+            device: targetDevice,
+            message: `Model ready on ${targetDevice.toUpperCase()}`,
+          })
+        }
+      },
+    }),
+    180_000,
+    `Model load (${targetDevice})`
+  )
 
-            const pct =
-              totalSum > 0
-                ? Math.min(95, Math.max(8, Math.round((loadedSum / totalSum) * 90) + 5))
-                : typeof info.progress === 'number'
-                  ? Math.min(95, Math.max(8, Math.round(info.progress)))
-                  : 12
-
-            if (info.status === 'initiate' || info.status === 'download') {
-              self.postMessage({
-                type: 'progress',
-                status: 'loading-model',
-                percent: pct,
-                device,
-                message: `Fetching ${fname} from Hugging Face (${device.toUpperCase()})...`,
-              })
-            } else if (info.status === 'progress') {
-              const sizeStr =
-                totalSum > 0 ? ` • ${formatMb(loadedSum)} / ${formatMb(totalSum)}` : ''
-              self.postMessage({
-                type: 'progress',
-                status: 'loading-model',
-                percent: pct,
-                device,
-                message: `Downloading ${fname}${sizeStr}`,
-              })
-            } else if (info.status === 'ready') {
-              self.postMessage({
-                type: 'progress',
-                status: 'loading-model',
-                percent: 96,
-                device,
-                message: `Model ready on ${device.toUpperCase()}!`,
-              })
-            }
-          },
-        }),
-        180_000,
-        `Model load (${device})`
-      )
-
-      cachedPipe = pipe
-      cachedModelId = modelId
-      cachedDevice = device
-      return pipe
-    } catch (err) {
-      lastError = err
-      self.postMessage({
-        type: 'progress',
-        status: 'loading-model',
-        percent: 10,
-        message:
-          device === 'webgpu'
-            ? 'WebGPU unavailable — switching to local CPU (WASM)...'
-            : 'Retrying local engine...',
-      })
-    }
-  }
-
-  throw lastError ?? new Error('Failed to load Whisper model from Hugging Face')
+  cachedPipe = pipe
+  cachedModelId = modelId
+  cachedDevice = targetDevice
+  return pipe
 }
 
 interface SpeechSpan {
@@ -186,7 +134,8 @@ interface SpeechSpan {
 
 /**
  * Energy-based Voice Activity Detection (VAD) on 16kHz mono PCM.
- * Splits audio on pauses >= 0.65s into clean padded speech spans (max 25s each).
+ * Splits audio on pauses >= 0.65s into clean padded speech spans (max 20s each)
+ * to keep memory low and prevent Whisper silence hallucinations or early stops.
  */
 function extractSpeechSpans(pcm: Float32Array, sampleRate = 16000): SpeechSpan[] {
   const duration = pcm.length / sampleRate
@@ -252,12 +201,12 @@ function extractSpeechSpans(pcm: Float32Array, sampleRate = 16000): SpeechSpan[]
 
   const finalSpans: SpeechSpan[] = []
   for (const sp of rawSpans) {
-    if (sp.end - sp.start <= 25) {
+    if (sp.end - sp.start <= 20) {
       finalSpans.push(sp)
     } else {
       let c = sp.start
       while (c < sp.end) {
-        const nextEnd = Math.min(sp.end, c + 24)
+        const nextEnd = Math.min(sp.end, c + 19)
         finalSpans.push({ start: c, end: nextEnd })
         c = nextEnd
       }
@@ -271,7 +220,7 @@ interface TranscribeRequest {
   type: 'transcribe'
   audio: Float32Array
   modelId: string
-  device?: 'auto' | 'webgpu' | 'wasm'
+  device: 'webgpu' | 'wasm'
   language?: string
 }
 
@@ -284,10 +233,10 @@ self.addEventListener('message', async (event: MessageEvent<TranscribeRequest>) 
   const msg = event.data
   if (msg.type !== 'transcribe') return
 
-  try {
-    const requestedDevice = msg.device ?? 'auto'
-    let transcriber = await getPipeline(msg.modelId, requestedDevice)
+  const targetDevice = msg.device === 'webgpu' ? 'webgpu' : 'wasm'
 
+  try {
+    const transcriber = await getPipeline(msg.modelId, targetDevice)
     const sampleRate = 16000
     const spans = extractSpeechSpans(msg.audio, sampleRate)
     const isEnglishOnly = msg.modelId.includes('.en')
@@ -301,8 +250,8 @@ self.addEventListener('message', async (event: MessageEvent<TranscribeRequest>) 
         type: 'progress',
         status: 'transcribing',
         percent: pct,
-        device: cachedDevice,
-        message: `Transcribing speech block ${idx + 1} / ${spans.length} on ${cachedDevice.toUpperCase()}...`,
+        device: targetDevice,
+        message: `Transcribing speech block ${idx + 1} / ${spans.length} on ${targetDevice.toUpperCase()}...`,
       })
 
       const startSample = Math.max(0, Math.floor(span.start * sampleRate))
@@ -326,35 +275,19 @@ self.addEventListener('message', async (event: MessageEvent<TranscribeRequest>) 
             ...baseOptions,
             return_timestamps: 'word',
           }) as Promise<WhisperOutput>,
-          45_000,
-          'Whisper inference'
+          60_000,
+          `Whisper inference (${targetDevice})`
         )) as WhisperOutput
-      } catch (inferErr) {
-        // If WebGPU failed/timed out during inference, cleanly fail over to WASM CPU once
-        if (cachedDevice === 'webgpu') {
-          self.postMessage({
-            type: 'progress',
-            status: 'loading-model',
-            percent: pct,
-            device: 'wasm',
-            message: 'WebGPU stalled — switching seamlessly to CPU (WASM)...',
-          })
-          transcriber = await getPipeline(msg.modelId, 'wasm')
-          output = (await transcriber(slice, {
-            ...baseOptions,
-            return_timestamps: 'word',
-          })) as WhisperOutput
-        } else {
-          isWordLevel = false
-          try {
-            output = (await transcriber(slice, {
-              ...baseOptions,
-              return_timestamps: true,
-            })) as WhisperOutput
-          } catch {
-            throw inferErr
-          }
+      } catch (err) {
+        // If WebGPU failed (e.g. Device Lost), bubble up so main thread terminates poisoned worker & spawns fresh WASM worker
+        if (targetDevice === 'webgpu') {
+          throw err
         }
+        isWordLevel = false
+        output = (await transcriber(slice, {
+          ...baseOptions,
+          return_timestamps: true,
+        })) as WhisperOutput
       }
 
       const rawChunks = output.chunks ?? []
@@ -431,11 +364,12 @@ self.addEventListener('message', async (event: MessageEvent<TranscribeRequest>) 
     self.postMessage({
       type: 'complete',
       words: allWords,
-      device: cachedDevice,
+      device: targetDevice,
     })
   } catch (err) {
     self.postMessage({
       type: 'error',
+      device: targetDevice,
       message: err instanceof Error ? err.message : String(err),
     })
   }

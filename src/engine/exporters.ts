@@ -1,4 +1,11 @@
-import { ArrayBufferTarget, Muxer } from 'mp4-muxer'
+import {
+  AudioBufferSource,
+  BufferTarget,
+  CanvasSource,
+  Mp4OutputFormat,
+  Output,
+  QUALITY_HIGH,
+} from 'mediabunny'
 import type {
   CaptionSettings,
   ExportProgress,
@@ -126,13 +133,13 @@ ${clipNodes}
 }
 
 /**
- * Builds a single contiguous PCM AudioBuffer of only the kept segments,
+ * Builds a single contiguous Web Audio AudioBuffer of only the kept segments,
  * applying 12ms micro-fades at every cut boundary to prevent audio clicks/pops.
  */
-function stitchAudioSegments(
+function buildStitchedAudioBuffer(
   sourceBuffer: AudioBuffer,
   segments: KeptSegment[]
-): { planarChannels: Float32Array[]; sampleRate: number; totalFrames: number } {
+): AudioBuffer {
   const sampleRate = sourceBuffer.sampleRate
   const numChannels = Math.min(2, sourceBuffer.numberOfChannels)
   const fadeSamples = Math.min(Math.floor(sampleRate * 0.012), 512)
@@ -146,10 +153,15 @@ function stitchAudioSegments(
     return { startSample, len }
   })
 
-  const planarChannels: Float32Array[] = []
+  const outBuffer = new AudioBuffer({
+    numberOfChannels: numChannels,
+    length: Math.max(1, totalFrames),
+    sampleRate,
+  })
+
   for (let ch = 0; ch < numChannels; ch++) {
     const src = sourceBuffer.getChannelData(ch)
-    const dst = new Float32Array(totalFrames)
+    const dst = outBuffer.getChannelData(ch)
     let writeOffset = 0
 
     for (const slice of slices) {
@@ -166,11 +178,9 @@ function stitchAudioSegments(
       }
       writeOffset += slice.len
     }
-
-    planarChannels.push(dst)
   }
 
-  return { planarChannels, sampleRate, totalFrames }
+  return outBuffer
 }
 
 function seekVideo(video: HTMLVideoElement, time: number): Promise<void> {
@@ -190,7 +200,7 @@ function seekVideo(video: HTMLVideoElement, time: number): Promise<void> {
 
 /**
  * Exports a crisp, frame-accurate H.264 + AAC .MP4 completely locally in the browser
- * using WebCodecs + mp4-muxer (with automatic WebM fallback if WebCodecs is unavailable).
+ * powered by Mediabunny (https://github.com/Vanilagy/mediabunny) + WebCodecs.
  */
 export async function exportEditedMp4(params: {
   videoUrl: string
@@ -216,7 +226,7 @@ export async function exportEditedMp4(params: {
   } = params
 
   if (segments.length === 0) {
-    throw new Error('Nothing left to export — restore at least one word or segment.')
+    throw new Error('Nothing left to export. Restore at least one word or segment.')
   }
 
   const totalEditedDuration = segments[segments.length - 1].editedEnd
@@ -224,9 +234,8 @@ export async function exportEditedMp4(params: {
     throw new Error('Edited video is too short to export.')
   }
 
-  onProgress({ active: true, stage: 'Preparing video renderer...', percent: 2 })
+  onProgress({ active: true, stage: 'Preparing Mediabunny MP4 engine...', percent: 3 })
 
-  // Create isolated offscreen video element for frame-accurate seeking
   const video = document.createElement('video')
   video.src = videoUrl
   video.muted = true
@@ -254,118 +263,46 @@ export async function exportEditedMp4(params: {
 
   const captionGroups = buildCaptionGroups(tokens, captions.wordsPerLine)
 
-  const supportsWebCodecs =
-    typeof VideoEncoder !== 'undefined' &&
-    typeof AudioEncoder !== 'undefined' &&
-    typeof VideoFrame !== 'undefined' &&
-    typeof AudioData !== 'undefined'
-
-  if (!supportsWebCodecs) {
-    throw new Error(
-      'Your browser does not support WebCodecs MP4 export. Please use Chrome, Edge, or Brave.'
-    )
-  }
-
-  const stitched = stitchAudioSegments(audioBuffer, segments)
-  const numChannels = stitched.planarChannels.length
-
-  const target = new ArrayBufferTarget()
-  const muxer = new Muxer({
+  const target = new BufferTarget()
+  const output = new Output({
+    format: new Mp4OutputFormat({ fastStart: 'in-memory' }),
     target,
-    video: {
-      codec: 'avc',
-      width,
-      height,
-    },
-    audio: {
-      codec: 'aac',
-      numberOfChannels: numChannels,
-      sampleRate: stitched.sampleRate,
-    },
-    fastStart: 'in-memory',
   })
 
-  let videoEncodeError: Error | null = null
-  const videoEncoder = new VideoEncoder({
-    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-    error: (e) => {
-      videoEncodeError = e
-    },
+  const videoSource = new CanvasSource(canvas, {
+    codec: 'avc',
+    quality: QUALITY_HIGH,
   })
+  output.addVideoTrack(videoSource)
 
-  videoEncoder.configure({
-    codec: 'avc1.640028',
-    width,
-    height,
-    bitrate: 5_000_000,
-    framerate: fps,
-  })
-
-  let audioEncodeError: Error | null = null
-  const audioEncoder = new AudioEncoder({
-    output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
-    error: (e) => {
-      audioEncodeError = e
-    },
-  })
-
-  audioEncoder.configure({
-    codec: 'mp4a.40.2',
-    numberOfChannels: numChannels,
-    sampleRate: stitched.sampleRate,
+  const audioSource = new AudioBufferSource({
+    codec: 'aac',
     bitrate: 128_000,
   })
+  output.addAudioTrack(audioSource)
 
-  // 1. Encode stitched audio track in 1-second chunks
+  await output.start()
+
+  // 1. Encode cut-smoothed stitched audio buffer via Mediabunny
   onProgress({ active: true, stage: 'Encoding cut-smoothed audio...', percent: 10 })
-  const audioChunkSize = stitched.sampleRate
-  for (let offset = 0; offset < stitched.totalFrames; offset += audioChunkSize) {
-    if (audioEncodeError) throw audioEncodeError
-    const frameLen = Math.min(audioChunkSize, stitched.totalFrames - offset)
-    const packed = new Float32Array(frameLen * numChannels)
-    for (let ch = 0; ch < numChannels; ch++) {
-      packed.set(
-        stitched.planarChannels[ch].subarray(offset, offset + frameLen),
-        ch * frameLen
-      )
-    }
-    const audioData = new AudioData({
-      format: 'f32-planar',
-      sampleRate: stitched.sampleRate,
-      numberOfFrames: frameLen,
-      numberOfChannels: numChannels,
-      timestamp: Math.round((offset / stitched.sampleRate) * 1_000_000),
-      data: packed,
-    })
-    audioEncoder.encode(audioData)
-    audioData.close()
-  }
+  const stitchedAudio = buildStitchedAudioBuffer(audioBuffer, segments)
+  await audioSource.add(stitchedAudio)
+  audioSource.close()
 
-  // 2. Render & encode video frames across kept segments
+  // 2. Render & encode frames across kept segments via Mediabunny CanvasSource
   const totalFrames = Math.max(1, Math.ceil(totalEditedDuration * fps))
-  const frameDurationUs = Math.round(1_000_000 / fps)
+  const frameDuration = 1 / fps
 
   for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
-    if (videoEncodeError) throw videoEncodeError
-
-    const editedTime = frameIdx / fps
+    const editedTime = frameIdx * frameDuration
     const { sourceTime, segment } = editedToSourceTime(editedTime, segments)
 
     await seekVideo(video, sourceTime)
     renderCompositeFrame(ctx, video, sourceTime, segment, captionGroups, captions, framing)
 
-    const frame = new VideoFrame(canvas, {
-      timestamp: frameIdx * frameDurationUs,
-      duration: frameDurationUs,
+    await videoSource.add(editedTime, frameDuration, {
+      keyFrame: frameIdx % (fps * 2) === 0,
     })
-    const keyFrame = frameIdx % (fps * 2) === 0
-    videoEncoder.encode(frame, { keyFrame })
-    frame.close()
-
-    // Prevent encoder queue backpressure
-    if (videoEncoder.encodeQueueSize > 8) {
-      await new Promise((r) => setTimeout(r, 8))
-    }
 
     if (frameIdx % 5 === 0 || frameIdx === totalFrames - 1) {
       const pct = 15 + Math.round(((frameIdx + 1) / totalFrames) * 80)
@@ -377,12 +314,14 @@ export async function exportEditedMp4(params: {
     }
   }
 
-  onProgress({ active: true, stage: 'Finalizing MP4 file...', percent: 98 })
-  await videoEncoder.flush()
-  await audioEncoder.flush()
-  videoEncoder.close()
-  audioEncoder.close()
-  muxer.finalize()
+  videoSource.close()
+
+  onProgress({ active: true, stage: 'Finalizing MP4 via Mediabunny...', percent: 98 })
+  await output.finalize()
+
+  if (!target.buffer) {
+    throw new Error('Mediabunny finished without producing an MP4 buffer.')
+  }
 
   const blob = new Blob([target.buffer], { type: 'video/mp4' })
   downloadBlob(blob, `${baseName}-scribecut.mp4`)
