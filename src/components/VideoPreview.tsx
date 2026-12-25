@@ -163,11 +163,11 @@ export function VideoPreview({
   }
 
   return (
-    <div className="flex flex-col h-full bg-[#060609] asymm-panel border border-white/15 overflow-hidden relative">
-      {/* Module Header */}
-      <div className="px-4 py-2.5 border-b border-white/12 bg-black/80 flex items-center justify-between gap-2">
+    <div className="flex flex-col h-full bg-[#060608] overflow-hidden">
+      {/* Sharp Module Header */}
+      <div className="px-4 py-2.5 border-b border-[#222229] bg-black flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <span className="font-mono-tech text-[11px] font-bold px-1.5 py-0.5 bg-[#7F3AED] text-white">
+          <span className="font-mono-tech text-[11px] font-bold text-[#7F3AED]">
             02
           </span>
           <h2 className="font-display font-bold text-sm uppercase tracking-wider text-white">
@@ -175,7 +175,7 @@ export function VideoPreview({
           </h2>
         </div>
 
-        <div className="flex items-center border border-white/15 bg-black p-0.5 gap-0.5">
+        <div className="flex items-center border border-[#222229] bg-[#0A0A0D]">
           {(['original', '9:16', '1:1', '16:9'] as AspectRatio[]).map((ratio) => (
             <button
               key={ratio}
@@ -193,12 +193,11 @@ export function VideoPreview({
         </div>
       </div>
 
-      {/* Stage with subtle halftone corners */}
+      {/* Pitch Black Canvas Stage */}
       <div
         onClick={() => onPlayingChange(!isPlaying)}
         className="flex-1 min-h-[240px] flex items-center justify-center bg-black p-4 cursor-pointer relative overflow-hidden"
       >
-        <div className="pointer-events-none absolute inset-0 halftone-dots opacity-[0.07]" />
         <video
           ref={videoRef}
           src={videoUrl}
@@ -215,14 +214,14 @@ export function VideoPreview({
         />
         <canvas
           ref={canvasRef}
-          className="relative z-10 max-w-full max-h-full border border-white/20 object-contain shadow-2xl shadow-black"
+          className="max-w-full max-h-full border border-[#262630] object-contain"
           style={{
             aspectRatio: `${previewDims.width} / ${previewDims.height}`,
           }}
         />
         {!isPlaying && (
-          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
-            <div className="w-14 h-14 asymm-pill bg-[#C6FF34] text-black flex items-center justify-center border-2 border-black shadow-[0_0_28px_rgba(198,255,52,0.5)]">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div className="w-14 h-14 bg-[#C6FF34] text-black flex items-center justify-center border-2 border-black shadow-xl">
               <Play className="w-6 h-6 ml-0.5 fill-black" />
             </div>
           </div>
@@ -230,7 +229,7 @@ export function VideoPreview({
       </div>
 
       {/* Transport Deck */}
-      <div className="px-4 py-3 border-t border-white/12 bg-black space-y-2.5">
+      <div className="px-4 py-3 border-t border-[#222229] bg-black space-y-2.5">
         <input
           type="range"
           min={0}
@@ -246,7 +245,7 @@ export function VideoPreview({
             setEditedTime(nextEd)
             onTimeUpdate(sourceTime, nextEd)
           }}
-          className="w-full h-1 bg-white/15 cursor-pointer"
+          className="w-full h-1 bg-[#222229] cursor-pointer"
         />
 
         <div className="flex items-center justify-between">
@@ -255,7 +254,7 @@ export function VideoPreview({
               type="button"
               onClick={() => jumpByEditedSeconds(-3)}
               title="Back 3s"
-              className="p-2 border border-white/15 bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white transition-colors cursor-pointer"
+              className="p-2 border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white transition-colors cursor-pointer"
             >
               <SkipBack className="w-3.5 h-3.5" />
             </button>
@@ -263,7 +262,7 @@ export function VideoPreview({
               type="button"
               onClick={() => onPlayingChange(!isPlaying)}
               title="Play / Pause (Space)"
-              className="w-11 h-9 asymm-pill bg-[#C6FF34] hover:bg-white text-black flex items-center justify-center transition-colors cursor-pointer"
+              className="w-10 h-9 bg-[#C6FF34] hover:bg-white text-black flex items-center justify-center transition-colors cursor-pointer"
             >
               {isPlaying ? (
                 <Pause className="w-4 h-4 fill-black" />
@@ -275,7 +274,7 @@ export function VideoPreview({
               type="button"
               onClick={() => jumpByEditedSeconds(3)}
               title="Forward 3s"
-              className="p-2 border border-white/15 bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white transition-colors cursor-pointer"
+              className="p-2 border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white transition-colors cursor-pointer"
             >
               <SkipForward className="w-3.5 h-3.5" />
             </button>
@@ -283,7 +282,7 @@ export function VideoPreview({
               type="button"
               onClick={() => setMuted((m) => !m)}
               title={muted ? 'Unmute' : 'Mute'}
-              className="p-2 border border-white/15 bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white transition-colors ml-1 cursor-pointer"
+              className="p-2 border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white transition-colors ml-1 cursor-pointer"
             >
               {muted ? (
                 <VolumeX className="w-3.5 h-3.5 text-[#7F3AED]" />
@@ -293,7 +292,7 @@ export function VideoPreview({
             </button>
           </div>
 
-          <div className="font-mono-tech text-xs px-3 py-1 asymm-pill border border-white/15 bg-[#0A0A0D]">
+          <div className="font-mono-tech text-xs px-2.5 py-1 border border-[#222229] bg-[#0A0A0D]">
             <span className="text-[#C6FF34] font-bold">{formatTime(editedTime)}</span>
             <span className="text-zinc-500"> / {formatTime(totalEditedDuration)}</span>
           </div>

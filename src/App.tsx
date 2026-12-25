@@ -1,6 +1,5 @@
 import { ArrowLeft, Film, Loader2, Scissors } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { LightningBolt } from './components/EditorialDecor'
 import { LandingDropzone } from './components/LandingDropzone'
 import { StyleSidebar } from './components/StyleSidebar'
 import { TranscriptEditor } from './components/TranscriptEditor'
@@ -523,17 +522,13 @@ export default function App() {
   const baseName = file.name.replace(/\.[^.]+$/, '')
 
   return (
-    <div className="h-screen flex flex-col bg-black text-white overflow-hidden relative">
-      {/* Subtle full-bleed film grain across studio */}
-      <div className="pointer-events-none fixed inset-0 film-grain z-40" />
-
-      {/* Studio Top Bar with ElevenLabs Directional Motion-Blur Strip + Intersecting Lightning */}
-      <header className="relative h-14 px-4 border-b border-white/15 bg-black flex items-center justify-between gap-3 shrink-0 overflow-hidden">
-        <div className="pointer-events-none absolute inset-0 studio-header-blur opacity-85" />
-        <div className="pointer-events-none absolute inset-0 halftone-dots opacity-[0.14]" />
-        <LightningBolt
-          className="pointer-events-none absolute right-52 -top-4 h-24 opacity-20 rotate-[14deg]"
-          fill="#FFFFFF"
+    <div className="h-screen flex flex-col bg-black text-white overflow-hidden">
+      {/* Clean Studio Top Bar with Real Optical Film-Grain Header Strip */}
+      <header className="relative h-14 px-4 border-b border-[#222229] bg-black flex items-center justify-between gap-3 shrink-0 overflow-hidden">
+        <img
+          src="./header-strip.jpg"
+          alt=""
+          className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-80"
         />
 
         <div className="relative z-10 flex items-center gap-3 min-w-0">
@@ -547,14 +542,14 @@ export default function App() {
               setVideoUrl(null)
               setAnalysis(null)
             }}
-            className="p-2 asymm-pill border border-white/20 bg-black/70 hover:border-[#C6FF34] text-zinc-300 hover:text-white transition-colors cursor-pointer"
+            className="p-2 border border-[#2A2A34] bg-black/70 hover:border-white text-zinc-300 hover:text-white transition-colors cursor-pointer"
             title="Open another video"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
 
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 asymm-pill bg-[#C6FF34] text-black flex items-center justify-center">
+            <div className="w-7 h-7 bg-[#C6FF34] text-black flex items-center justify-center">
               <Scissors className="w-4 h-4 stroke-[2.5]" />
             </div>
             <span className="font-display font-bold text-base uppercase tracking-tight text-white">
@@ -562,21 +557,21 @@ export default function App() {
             </span>
           </div>
 
-          <span className="text-white/30">/</span>
-          <span className="font-mono-tech text-xs text-white/90 truncate max-w-[200px] sm:max-w-xs">
+          <span className="text-[#3A3A46]">/</span>
+          <span className="font-mono-tech text-xs text-zinc-200 truncate max-w-[200px] sm:max-w-xs">
             {file.name}
           </span>
         </div>
 
         <div className="relative z-10 flex items-center gap-3">
-          <span className="hidden md:inline-block font-mono-tech text-[10px] uppercase tracking-widest text-white/90 bg-black/65 border border-white/20 px-3 py-1 asymm-pill backdrop-blur-md">
+          <span className="hidden md:inline-block font-mono-tech text-[10px] uppercase tracking-widest text-zinc-300 bg-black/70 border border-[#2A2A34] px-2.5 py-1">
             LOCAL {transcription.device ? transcription.device.toUpperCase() : 'GPU/CPU'} ENGINE
           </span>
           <button
             type="button"
             disabled={exportProgress.active || analyzing}
             onClick={handleExportMp4}
-            className="px-4 py-2 asymm-pill bg-[#C6FF34] hover:bg-white disabled:opacity-50 text-black font-display font-bold text-xs uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors shadow-[0_0_24px_rgba(198,255,52,0.35)] cursor-pointer"
+            className="px-4 py-2 bg-[#C6FF34] hover:bg-white disabled:opacity-50 text-black font-display font-bold text-xs uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             {exportProgress.active ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -590,18 +585,17 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Studio Asymmetric Workspace */}
+      {/* Architectural Hairline Grid Studio Workspace */}
       {analyzing || !analysis ? (
-        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-zinc-400 bg-black relative">
-          <div className="pointer-events-none absolute inset-0 editorial-blur-canvas opacity-35" />
-          <Loader2 className="relative z-10 w-8 h-8 text-[#C6FF34] animate-spin" />
-          <p className="relative z-10 font-mono-tech text-xs uppercase tracking-widest text-white">
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-zinc-400 bg-black">
+          <Loader2 className="w-8 h-8 text-[#C6FF34] animate-spin" />
+          <p className="font-mono-tech text-xs uppercase tracking-widest text-white">
             Decoding audio waveform &amp; silence regions...
           </p>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col p-2.5 gap-2.5 bg-black">
-          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2.5">
+        <div className="flex-1 min-h-0 flex flex-col bg-[#222229] gap-[1px]">
+          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-[1px] bg-[#222229]">
             {/* 01 / Transcript */}
             <div className="lg:col-span-5 min-h-0">
               <TranscriptEditor
@@ -706,9 +700,9 @@ export default function App() {
         </div>
       )}
 
-      {/* High-Contrast Asymmetric Toast */}
+      {/* High-Contrast Studio Toast */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 asymm-pill bg-[#C6FF34] text-black border-2 border-black font-mono-tech text-xs font-bold uppercase tracking-wide shadow-[0_0_24px_rgba(198,255,52,0.5)]">
+        <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 bg-[#C6FF34] text-black border-2 border-black font-mono-tech text-xs font-bold uppercase tracking-wide shadow-2xl">
           {toast}
         </div>
       )}
