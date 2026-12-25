@@ -1,0 +1,349 @@
+import type {
+  EditStats,
+  KeptSegment,
+  SilenceRange,
+  TranscriptToken,
+} from '../types/editor'
+
+const SINGLE_FILLERS = new Set([
+  'um',
+  'uh',
+  'uhh',
+  'uhhh',
+  'umm',
+  'ummm',
+  'erm',
+  'err',
+  'hmm',
+  'hm',
+  'ah',
+  'ahh',
+  'like',
+  'basically',
+  'actually',
+  'literally',
+])
+
+const TWO_WORD_FILLERS = new Set([
+  'you know',
+  'i mean',
+  'sort of',
+  'kind of',
+])
+
+export function cleanWord(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/^[^a-z0-9']+|[^a-z0-9']+$/gi, '')
+    .trim()
+}
+
+export function isSingleFillerWord(raw: string): boolean {
+  const w = cleanWord(raw)
+  return SINGLE_FILLERS.has(w)
+}
+
+export interface RawWordChunk {
+  text: string
+  start: number
+  end: number
+}
+
+/**
+ * Merges transcribed words with detected audio silences into a clean,
+ * editable token stream (words + pause pills).
+ */
+export function buildTranscriptTokens(
+  rawWords: RawWordChunk[],
+  silences: SilenceRange[],
+  totalDuration: number,
+  minGapAsSilenceSec = 0.45
+): TranscriptToken[] {
+  const words: TranscriptToken[] = rawWords
+    .map((w, idx) => {
+      const start = Math.max(0, Math.min(totalDuration, w.start))
+      const end = Math.max(start + 0.04, Math.min(totalDuration, w.end))
+      return {
+        id: `w-${idx}-${Math.round(start * 1000)}`,
+        kind: 'word' as const,
+        text: w.text.trim(),
+        start,
+        end,
+        deleted: false,
+        isFiller: isSingleFillerWord(w.text),
+      }
+    })
+    .filter((w) => w.text.length > 0)
+
+  // Flag two-word fillers like "you know", "i mean"
+  for (let i = 0; i < words.length - 1; i++) {
+    const pair = `${cleanWord(words[i].text)} ${cleanWord(words[i + 1].text)}`
+    if (TWO_WORD_FILLERS.has(pair)) {
+      words[i].isFiller = true
+      words[i + 1].isFiller = true
+    }
+  }
+
+  // If no words exist yet (silence-only mode before transcription), return audio silences + speech blocks
+  if (words.length === 0) {
+    const tokens: TranscriptToken[] = []
+    let cursor = 0
+    let idx = 0
+    for (const s of silences) {
+      if (s.start > cursor + 0.05) {
+        tokens.push({
+          id: `seg-${idx++}`,
+          kind: 'word',
+          text: `[Speech ${formatShortTime(cursor)}–${formatShortTime(s.start)}]`,
+          start: cursor,
+          end: s.start,
+          deleted: false,
+          isFiller: false,
+        })
+      }
+      tokens.push({
+        id: `sil-${idx++}`,
+        kind: 'silence',
+        text: `${(s.end - s.start).toFixed(1)}s`,
+        start: s.start,
+        end: s.end,
+        deleted: false,
+        isFiller: false,
+      })
+      cursor = s.end
+    }
+    if (cursor < totalDuration - 0.05) {
+      tokens.push({
+        id: `seg-${idx++}`,
+        kind: 'word',
+        text: `[Speech ${formatShortTime(cursor)}–${formatShortTime(totalDuration)}]`,
+        start: cursor,
+        end: totalDuration,
+        deleted: false,
+        isFiller: false,
+      })
+    }
+    return tokens
+  }
+
+  // Interleave silence pills between words where audio silences or large speech gaps occur
+  const result: TranscriptToken[] = []
+  let silenceIdx = 0
+
+  const addSilenceBetween = (gapStart: number, gapEnd: number) => {
+    const gap = gapEnd - gapStart
+    if (gap < 0.25) return
+
+    // Check if an audio-detected silence overlaps this gap
+    const matching = silences.find(
+      (s) => Math.min(s.end, gapEnd) - Math.max(s.start, gapStart) >= 0.2
+    )
+
+    if (matching) {
+      const sStart = Math.max(gapStart, matching.start)
+      const sEnd = Math.min(gapEnd, matching.end)
+      if (sEnd - sStart >= 0.22) {
+        result.push({
+          id: `sil-${silenceIdx++}-${Math.round(sStart * 1000)}`,
+          kind: 'silence',
+          text: `${(sEnd - sStart).toFixed(1)}s`,
+          start: sStart,
+          end: sEnd,
+          deleted: false,
+          isFiller: false,
+        })
+        return
+      }
+    }
+
+    if (gap >= minGapAsSilenceSec) {
+      const pad = Math.min(0.08, gap * 0.15)
+      const sStart = gapStart + pad
+      const sEnd = gapEnd - pad
+      if (sEnd - sStart >= 0.22) {
+        result.push({
+          id: `sil-${silenceIdx++}-${Math.round(sStart * 1000)}`,
+          kind: 'silence',
+          text: `${(sEnd - sStart).toFixed(1)}s`,
+          start: sStart,
+          end: sEnd,
+          deleted: false,
+          isFiller: false,
+        })
+      }
+    }
+  }
+
+  // Leading silence
+  if (words[0].start >= minGapAsSilenceSec) {
+    addSilenceBetween(0, words[0].start)
+  }
+
+  for (let i = 0; i < words.length; i++) {
+    result.push(words[i])
+    if (i < words.length - 1) {
+      addSilenceBetween(words[i].end, words[i + 1].start)
+    }
+  }
+
+  // Trailing silence
+  const last = words[words.length - 1]
+  if (totalDuration - last.end >= minGapAsSilenceSec) {
+    addSilenceBetween(last.end, totalDuration)
+  }
+
+  return result
+}
+
+/**
+ * Computes contiguous kept segments by subtracting all deleted tokens from [0, duration].
+ */
+export function computeKeptSegments(
+  tokens: TranscriptToken[],
+  duration: number
+): KeptSegment[] {
+  if (duration <= 0) return []
+
+  const cuts = tokens
+    .filter((t) => t.deleted && t.end > t.start)
+    .map((t) => ({
+      start: Math.max(0, t.start),
+      end: Math.min(duration, t.end),
+    }))
+    .sort((a, b) => a.start - b.start)
+
+  // Merge overlapping or adjacent cuts (within 60ms)
+  const mergedCuts: { start: number; end: number }[] = []
+  for (const c of cuts) {
+    const prev = mergedCuts[mergedCuts.length - 1]
+    if (prev && c.start <= prev.end + 0.06) {
+      prev.end = Math.max(prev.end, c.end)
+    } else {
+      mergedCuts.push({ ...c })
+    }
+  }
+
+  const rawKept: { start: number; end: number }[] = []
+  let cursor = 0
+  for (const cut of mergedCuts) {
+    if (cut.start > cursor + 0.04) {
+      rawKept.push({ start: cursor, end: cut.start })
+    }
+    cursor = Math.max(cursor, cut.end)
+  }
+  if (duration - cursor > 0.04) {
+    rawKept.push({ start: cursor, end: duration })
+  }
+
+  // Build edited timeline coordinates
+  const segments: KeptSegment[] = []
+  let editedCursor = 0
+  rawKept.forEach((seg, idx) => {
+    const len = seg.end - seg.start
+    segments.push({
+      start: seg.start,
+      end: seg.end,
+      editedStart: editedCursor,
+      editedEnd: editedCursor + len,
+      cutIndex: idx,
+    })
+    editedCursor += len
+  })
+
+  return segments
+}
+
+export function sourceToEditedTime(
+  sourceTime: number,
+  segments: KeptSegment[]
+): number {
+  for (const seg of segments) {
+    if (sourceTime < seg.start) {
+      return seg.editedStart
+    }
+    if (sourceTime >= seg.start && sourceTime <= seg.end) {
+      return seg.editedStart + (sourceTime - seg.start)
+    }
+  }
+  return segments.length > 0 ? segments[segments.length - 1].editedEnd : 0
+}
+
+export function editedToSourceTime(
+  editedTime: number,
+  segments: KeptSegment[]
+): { sourceTime: number; segment: KeptSegment | null } {
+  for (const seg of segments) {
+    if (editedTime >= seg.editedStart && editedTime <= seg.editedEnd) {
+      return {
+        sourceTime: seg.start + (editedTime - seg.editedStart),
+        segment: seg,
+      }
+    }
+  }
+  const last = segments[segments.length - 1] ?? null
+  return {
+    sourceTime: last ? last.end : 0,
+    segment: last,
+  }
+}
+
+export function computeEditStats(
+  tokens: TranscriptToken[],
+  segments: KeptSegment[],
+  originalDuration: number
+): EditStats {
+  const editedDuration =
+    segments.length > 0 ? segments[segments.length - 1].editedEnd : 0
+  const savedSeconds = Math.max(0, originalDuration - editedDuration)
+  const savedPercent =
+    originalDuration > 0 ? (savedSeconds / originalDuration) * 100 : 0
+
+  let totalWords = 0
+  let deletedWords = 0
+  let silenceCount = 0
+  let deletedSilences = 0
+  let fillerCount = 0
+  let deletedFillers = 0
+
+  for (const t of tokens) {
+    if (t.kind === 'silence') {
+      silenceCount++
+      if (t.deleted) deletedSilences++
+    } else {
+      totalWords++
+      if (t.deleted) deletedWords++
+      if (t.isFiller) {
+        fillerCount++
+        if (t.deleted) deletedFillers++
+      }
+    }
+  }
+
+  return {
+    originalDuration,
+    editedDuration,
+    savedSeconds,
+    savedPercent,
+    totalWords,
+    deletedWords,
+    silenceCount,
+    deletedSilences,
+    fillerCount,
+    deletedFillers,
+  }
+}
+
+export function formatTime(sec: number): string {
+  const safe = Math.max(0, sec)
+  const m = Math.floor(safe / 60)
+  const s = Math.floor(safe % 60)
+  const tenths = Math.floor((safe % 1) * 10)
+  return `${m}:${s.toString().padStart(2, '0')}.${tenths}`
+}
+
+export function formatShortTime(sec: number): string {
+  const safe = Math.max(0, sec)
+  const m = Math.floor(safe / 60)
+  const s = Math.floor(safe % 60)
+  return `${m}:${s.toString().padStart(2, '0')}`
+}
