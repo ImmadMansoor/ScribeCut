@@ -429,7 +429,7 @@ export function TranscriptEditor({
           <input
             ref={srtInputRef}
             type="file"
-            accept=".srt,.vtt"
+            accept=".srt,.vtt,.sbv"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0]

@@ -24,6 +24,11 @@ import {
   type CaptionGroup,
 } from './captionRenderer'
 import { editedToProjectPosition, getProjectDuration } from './multiTrack'
+import {
+  formatCuesAsSrt,
+  formatCuesAsVtt,
+  type SubtitleCue,
+} from './subtitleEngine'
 import { sourceToEditedTime } from './timeline'
 
 export function downloadBlob(blob: Blob, filename: string): void {
@@ -37,15 +42,22 @@ export function downloadBlob(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 5000)
 }
 
-function formatSrtTime(sec: number): string {
-  const safe = Math.max(0, sec)
-  const h = Math.floor(safe / 3600)
-  const m = Math.floor((safe % 3600) / 60)
-  const s = Math.floor(safe % 60)
-  const ms = Math.round((safe % 1) * 1000)
-  return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s
-    .toString()
-    .padStart(2, '0')},${Math.min(999, ms).toString().padStart(3, '0')}`
+function buildEditedSubtitleCues(
+  tokens: TranscriptToken[],
+  segments: KeptSegment[],
+  wordsPerLine: number
+): SubtitleCue[] {
+  const groups = buildCaptionGroups(tokens, wordsPerLine)
+  return groups.map((g, idx) => {
+    const startTime = sourceToEditedTime(g.start, segments)
+    const endTime = Math.max(startTime + 0.15, sourceToEditedTime(g.end, segments))
+    return {
+      id: `edited-cue-${idx + 1}`,
+      startTime,
+      endTime,
+      text: g.words.map((w) => w.text).join(' '),
+    }
+  })
 }
 
 /**
@@ -57,19 +69,25 @@ export function exportEditedSrt(
   wordsPerLine: number,
   baseName: string
 ): void {
-  const groups = buildCaptionGroups(tokens, wordsPerLine)
-  const lines: string[] = []
-  let idx = 1
-
-  for (const g of groups) {
-    const start = sourceToEditedTime(g.start, segments)
-    const end = Math.max(start + 0.15, sourceToEditedTime(g.end, segments))
-    const text = g.words.map((w) => w.text).join(' ')
-    lines.push(`${idx++}\n${formatSrtTime(start)} --> ${formatSrtTime(end)}\n${text}\n`)
-  }
-
-  const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' })
+  const cues = buildEditedSubtitleCues(tokens, segments, wordsPerLine)
+  const content = formatCuesAsSrt(cues)
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
   downloadBlob(blob, `${baseName}-scribecut.srt`)
+}
+
+/**
+ * Exports re-timed WebVTT (.vtt) subtitles aligned to the edited (cut) video timeline.
+ */
+export function exportEditedVtt(
+  tokens: TranscriptToken[],
+  segments: KeptSegment[],
+  wordsPerLine: number,
+  baseName: string
+): void {
+  const cues = buildEditedSubtitleCues(tokens, segments, wordsPerLine)
+  const content = formatCuesAsVtt(cues)
+  const blob = new Blob([content], { type: 'text/vtt;charset=utf-8' })
+  downloadBlob(blob, `${baseName}-scribecut.vtt`)
 }
 
 /**

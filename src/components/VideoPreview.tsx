@@ -81,6 +81,11 @@ export function VideoPreview({
   const editedTimeRef = useRef(0)
   const playingAssetIdRef = useRef<string | null>(null)
   const lastWallClockRef = useRef<number>(0)
+  const hoverStartMsRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    hoverStartMsRef.current = hoverPreviewStyle ? performance.now() : null
+  }, [hoverPreviewStyle])
 
   const [muted, setMuted] = useState(false)
   const [editedTime, setEditedTime] = useState(0)
@@ -485,6 +490,10 @@ export function VideoPreview({
         const vid = videoPoolRef.current.get(drawPos.assetId)
         if (vid && vid.readyState >= 2) {
           const groups = captionGroupsByAsset.get(drawPos.assetId) ?? []
+          const hoverElapsed =
+            hoverPreviewStyle && hoverStartMsRef.current !== null && !isPlaying
+              ? ((now - hoverStartMsRef.current) / 1000) % 1.6
+              : undefined
           renderCompositeFrame(
             ctx,
             vid,
@@ -494,7 +503,8 @@ export function VideoPreview({
             effectiveCaptions,
             framing,
             currentEd,
-            effectiveTextOverlays
+            effectiveTextOverlays,
+            hoverElapsed
           )
         }
       }
@@ -515,6 +525,7 @@ export function VideoPreview({
     captionGroupsByAsset,
     effectiveCaptions,
     effectiveTextOverlays,
+    hoverPreviewStyle,
     framing,
     pauseAllVideos,
     stopAllAudioTrackNodes,

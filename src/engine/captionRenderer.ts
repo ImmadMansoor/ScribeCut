@@ -10,6 +10,11 @@ import type {
   TextStyleCore,
   TranscriptToken,
 } from '../types/editor'
+import {
+  EASINGS,
+  evaluateCombinedMotion,
+} from './motionEngine'
+import { drawSpeechBubble } from './speechBubbles'
 import { VISUAL_CAPTION_PRESETS } from './textPresets'
 
 export interface CaptionPresetMeta {
@@ -176,6 +181,12 @@ export function resolveEffectiveCaptionStyle(
   return {
     ...captions,
     ...ov,
+    motion: ov.motion
+      ? { ...(captions.motion ?? { inPreset: 'none', outPreset: 'none', loopPreset: 'none', inDuration: 0.35, outDuration: 0.28, loopSpeed: 1 }), ...ov.motion }
+      : captions.motion,
+    bubble: ov.bubble
+      ? { ...(captions.bubble ?? { id: 'none', fillColor: '#FFFFFF', strokeColor: '#090A0F', strokeWidth: 4, opacity: 96, padX: 28, padY: 18, flipX: false }), ...ov.bubble }
+      : captions.bubble,
     stroke: ov.stroke ? { ...captions.stroke, ...ov.stroke } : captions.stroke,
     background: ov.background
       ? { ...captions.background, ...ov.background }
@@ -308,6 +319,7 @@ function drawTextWithTracking(
 
 interface MotionTransform {
   scale: number
+  offsetX: number
   offsetY: number
   opacity: number
   glowBoost: number
@@ -322,19 +334,25 @@ function evaluateAnimationMotion(
   switch (animation) {
     case 'pop': {
       const pop = 1 + 0.16 * Math.exp(-t * 14) + 0.05
-      return { scale: pop, offsetY: 0, opacity: 1, glowBoost: 0 }
+      return { scale: pop, offsetX: 0, offsetY: 0, opacity: 1, glowBoost: 0 }
     }
     case 'bounce': {
       const p = Math.min(1, t / 0.24)
       const dy = -Math.sin(p * Math.PI) * fontSize * 0.22 * (1 - p * 0.4)
       const sc = 1 + 0.1 * Math.exp(-t * 10)
-      return { scale: sc, offsetY: dy, opacity: 1, glowBoost: 0 }
+      return { scale: sc, offsetX: 0, offsetY: dy, opacity: 1, glowBoost: 0 }
+    }
+    case 'elastic': {
+      const p = Math.min(1, t / 0.36)
+      const sc = Math.max(0.35, 0.45 + 0.63 * EASINGS.easeOutElasticSoft(p))
+      return { scale: sc, offsetX: 0, offsetY: 0, opacity: Math.min(1, p * 4), glowBoost: 0 }
     }
     case 'slide-up': {
       const p = Math.min(1, t / 0.16)
       const ease = 1 - Math.pow(1 - p, 3)
       return {
         scale: 1,
+        offsetX: 0,
         offsetY: (1 - ease) * fontSize * 0.32,
         opacity: 0.25 + 0.75 * ease,
         glowBoost: 0,
@@ -345,6 +363,7 @@ function evaluateAnimationMotion(
       const ease = 1 - Math.pow(1 - p, 3)
       return {
         scale: 0.72 + 0.34 * ease,
+        offsetX: 0,
         offsetY: 0,
         opacity: Math.min(1, 0.3 + ease * 0.7),
         glowBoost: 0,
@@ -352,20 +371,31 @@ function evaluateAnimationMotion(
     }
     case 'fade': {
       const p = Math.min(1, t / 0.18)
-      return { scale: 1, offsetY: 0, opacity: 0.2 + 0.8 * p, glowBoost: 0 }
+      return { scale: 1, offsetX: 0, offsetY: 0, opacity: 0.2 + 0.8 * p, glowBoost: 0 }
     }
     case 'glow-pulse': {
       const pulse = 0.5 + 0.5 * Math.sin(t * 9)
-      return { scale: 1.04, offsetY: 0, opacity: 1, glowBoost: 12 * pulse }
+      return { scale: 1.04, offsetX: 0, offsetY: 0, opacity: 1, glowBoost: 12 * pulse }
+    }
+    case 'wave': {
+      const dy = Math.sin(t * Math.PI * 3.4) * fontSize * 0.14
+      return { scale: 1.04, offsetX: 0, offsetY: dy, opacity: 1, glowBoost: 0 }
+    }
+    case 'glitch': {
+      const phase = Math.floor(t * 22)
+      const seed = Math.sin(phase * 12.9898) * 43758.5453
+      const r = seed - Math.floor(seed)
+      const jitterX = r > 0.45 ? (r - 0.5) * fontSize * 0.24 : 0
+      return { scale: 1.04, offsetX: jitterX, offsetY: 0, opacity: 1, glowBoost: 8 }
     }
     case 'karaoke-pill': {
       const pop = 1 + 0.12 * Math.exp(-t * 14) + 0.04
-      return { scale: pop, offsetY: 0, opacity: 1, glowBoost: 0 }
+      return { scale: pop, offsetX: 0, offsetY: 0, opacity: 1, glowBoost: 0 }
     }
     case 'typewriter':
     case 'none':
     default:
-      return { scale: 1, offsetY: 0, opacity: 1, glowBoost: 0 }
+      return { scale: 1, offsetX: 0, offsetY: 0, opacity: 1, glowBoost: 0 }
   }
 }
 
@@ -382,7 +412,8 @@ export function renderCompositeFrame(
   captions: CaptionSettings,
   framing: FramingSettings,
   editedTime = 0,
-  textOverlays: TextOverlayClip[] = []
+  textOverlays: TextOverlayClip[] = [],
+  hoverPreviewElapsedSec?: number
 ): void {
   const cw = ctx.canvas.width
   const ch = ctx.canvas.height
@@ -450,7 +481,8 @@ export function renderCompositeFrame(
         activeGroup,
         sourceTime,
         effectiveStyle,
-        captions.showEmojis
+        captions.showEmojis,
+        hoverPreviewElapsedSec
       )
     }
   }
@@ -458,7 +490,7 @@ export function renderCompositeFrame(
   // 2. Render Standalone Text Overlays active at editedTime
   for (const overlay of textOverlays) {
     if (editedTime >= overlay.timelineStart && editedTime <= overlay.timelineEnd) {
-      drawTextOverlayClip(ctx, overlay, editedTime)
+      drawTextOverlayClip(ctx, overlay, editedTime, hoverPreviewElapsedSec)
     }
   }
 }
@@ -468,7 +500,8 @@ function drawStyledCaptionGroup(
   group: CaptionGroup,
   sourceTime: number,
   style: TextStyleCore,
-  showEmojis: boolean
+  showEmojis: boolean,
+  hoverPreviewElapsedSec?: number
 ): void {
   const cw = ctx.canvas.width
   const ch = ctx.canvas.height
@@ -561,14 +594,36 @@ function drawStyledCaptionGroup(
   const anchorX = (style.positionX / 100) * cw
   const anchorY = (style.positionY / 100) * ch
 
-  // Apply anchor transform (position + rotation)
-  ctx.translate(anchorX, anchorY)
-  if (Math.abs(style.rotation) > 0.05) {
-    ctx.rotate((style.rotation * Math.PI) / 180)
+  // Combined Phase 3 In / Loop / Out motion transform
+  const groupDuration =
+    hoverPreviewElapsedSec !== undefined
+      ? 1.6
+      : Math.max(0.25, group.end - group.start)
+  const groupElapsed =
+    hoverPreviewElapsedSec !== undefined
+      ? hoverPreviewElapsedSec
+      : Math.max(0, sourceTime - group.start)
+
+  const combinedMotion = evaluateCombinedMotion(
+    style.motion,
+    groupElapsed,
+    groupDuration,
+    effectiveFontSize
+  )
+
+  // Apply anchor transform (position + motion offset + rotation + scale + blur)
+  ctx.translate(anchorX + combinedMotion.offsetX, anchorY + combinedMotion.offsetY)
+  const totalRot = style.rotation + combinedMotion.rotationDeg
+  if (Math.abs(totalRot) > 0.05) {
+    ctx.rotate((totalRot * Math.PI) / 180)
+  }
+  ctx.scale(combinedMotion.scaleX, combinedMotion.scaleY)
+  ctx.globalAlpha *= combinedMotion.opacity
+  if (combinedMotion.blurPx > 0.25) {
+    ctx.filter = `blur(${combinedMotion.blurPx.toFixed(1)}px)`
   }
 
   // Group-level entrance animation for slide-up/fade/zoom when appropriate
-  const groupElapsed = Math.max(0, sourceTime - group.start)
   if (
     style.animation === 'slide-up' ||
     style.animation === 'fade' ||
@@ -576,9 +631,13 @@ function drawStyledCaptionGroup(
   ) {
     const gm = evaluateAnimationMotion(style.animation, groupElapsed, effectiveFontSize)
     ctx.globalAlpha *= gm.opacity
-    ctx.translate(0, gm.offsetY)
+    ctx.translate(gm.offsetX, gm.offsetY)
     ctx.scale(gm.scale, gm.scale)
   }
+
+  const effectiveStyleForGlyphs: TextStyleCore = combinedMotion.colorOverride
+    ? { ...style, color: combinedMotion.colorOverride, activeColor: combinedMotion.colorOverride }
+    : style
 
   const startY = -totalBlockH / 2 + lineHeight / 2
 
@@ -605,10 +664,13 @@ function drawStyledCaptionGroup(
     return -lineW / 2
   }
 
-  // Curved / Arc Text Mode (only when Background is disabled, matching CapCut)
+  const hasBubble = Boolean(style.bubble && style.bubble.id !== 'none')
+
+  // Curved / Arc Text Mode (only when Background & Speech Bubble are disabled)
   if (
     style.curve.enabled &&
     !style.background.enabled &&
+    !hasBubble &&
     Math.abs(style.curve.strength) >= 0.5
   ) {
     const fullText = labels.join(' ')
@@ -647,7 +709,7 @@ function drawStyledCaptionGroup(
         effectiveFontSize,
         0,
         scaleFactor,
-        style,
+        effectiveStyleForGlyphs,
         isCharActive,
         0
       )
@@ -657,8 +719,19 @@ function drawStyledCaptionGroup(
     return
   }
 
+  // Vector Speech Bubble (Phase 3)
+  if (hasBubble && style.bubble) {
+    drawSpeechBubble(
+      ctx,
+      style.bubble,
+      maxRenderedLineW,
+      totalBlockH,
+      scaleFactor
+    )
+  }
+
   // Background Box or Per-Line Pill
-  if (style.background.enabled) {
+  if (!hasBubble && style.background.enabled) {
     const bg = style.background
     const padX = bg.padX * scaleFactor
     const padY = bg.padY * scaleFactor
@@ -713,18 +786,24 @@ function drawStyledCaptionGroup(
       const isActive = idx === activeIdx
       const token = visibleWords[idx]
 
-      const wordElapsed = Math.max(0, sourceTime - token.start)
+      const wordElapsed =
+        hoverPreviewElapsedSec !== undefined
+          ? hoverPreviewElapsedSec % 0.9
+          : Math.max(0, sourceTime - token.start)
       const wordMotion =
         isActive &&
         (style.animation === 'pop' ||
           style.animation === 'bounce' ||
+          style.animation === 'elastic' ||
+          style.animation === 'wave' ||
+          style.animation === 'glitch' ||
           style.animation === 'karaoke-pill' ||
           style.animation === 'glow-pulse')
           ? evaluateAnimationMotion(style.animation, wordElapsed, effectiveFontSize)
-          : { scale: 1, offsetY: 0, opacity: 1, glowBoost: 0 }
+          : { scale: 1, offsetX: 0, offsetY: 0, opacity: 1, glowBoost: 0 }
 
       ctx.save()
-      ctx.translate(wordCenterX, y + wordMotion.offsetY)
+      ctx.translate(wordCenterX + wordMotion.offsetX, y + wordMotion.offsetY)
       ctx.scale(wordMotion.scale, wordMotion.scale)
       ctx.font = `${fontStyle} ${fontWeight} ${effectiveFontSize}px ${style.fontFamily}`
 
@@ -733,8 +812,8 @@ function drawStyledCaptionGroup(
         const px = effectiveFontSize * 0.24
         const py = effectiveFontSize * 0.18
         ctx.save()
-        ctx.fillStyle = style.activeColor
-        ctx.shadowColor = style.activeColor
+        ctx.fillStyle = effectiveStyleForGlyphs.activeColor
+        ctx.shadowColor = effectiveStyleForGlyphs.activeColor
         ctx.shadowBlur = 16 * scaleFactor
         roundRect(
           ctx,
@@ -757,7 +836,7 @@ function drawStyledCaptionGroup(
           effectiveFontSize,
           trackingPx,
           scaleFactor,
-          style,
+          effectiveStyleForGlyphs,
           isActive,
           wordMotion.glowBoost
         )
@@ -834,7 +913,8 @@ function renderSingleGlyphOrWord(
 function drawTextOverlayClip(
   ctx: CanvasRenderingContext2D,
   overlay: TextOverlayClip,
-  editedTime: number
+  editedTime: number,
+  hoverPreviewElapsedSec?: number
 ): void {
   const raw = overlay.text.trim()
   if (!raw) return
@@ -848,8 +928,22 @@ function drawTextOverlayClip(
   const fontStyle = style.italic ? 'italic' : 'normal'
   const trackingPx = style.letterSpacing * scaleFactor
 
-  const elapsed = Math.max(0, editedTime - overlay.timelineStart)
+  const clipDuration =
+    hoverPreviewElapsedSec !== undefined
+      ? 1.6
+      : Math.max(0.25, overlay.timelineEnd - overlay.timelineStart)
+  const elapsed =
+    hoverPreviewElapsedSec !== undefined
+      ? hoverPreviewElapsedSec
+      : Math.max(0, editedTime - overlay.timelineStart)
+
   const motion = evaluateAnimationMotion(style.animation, elapsed, basePx)
+  const combinedMotion = evaluateCombinedMotion(
+    style.motion,
+    elapsed,
+    clipDuration,
+    basePx
+  )
 
   const transformedLines = raw
     .split('\n')
@@ -860,30 +954,47 @@ function drawTextOverlayClip(
     style.animation === 'typewriter'
       ? (() => {
           const joined = transformedLines.join('\n')
-          const ratio = Math.min(1, elapsed / Math.min(0.9, Math.max(0.25, overlay.timelineEnd - overlay.timelineStart)))
+          const ratio = Math.min(1, elapsed / Math.min(0.9, Math.max(0.25, clipDuration)))
           const count = Math.max(1, Math.ceil(joined.length * ratio))
           return joined.slice(0, count).split('\n')
         })()
       : transformedLines
 
   ctx.save()
-  ctx.globalAlpha = Math.max(0, Math.min(1, (style.opacity / 100) * motion.opacity))
+  ctx.globalAlpha = Math.max(
+    0,
+    Math.min(1, (style.opacity / 100) * motion.opacity * combinedMotion.opacity)
+  )
   ctx.textBaseline = 'middle'
   ctx.textAlign = 'center'
   ctx.font = `${fontStyle} ${fontWeight} ${basePx}px ${style.fontFamily}`
 
   const anchorX = (style.positionX / 100) * cw
   const anchorY = (style.positionY / 100) * ch
-  ctx.translate(anchorX, anchorY + motion.offsetY)
-  if (Math.abs(style.rotation) > 0.05) {
-    ctx.rotate((style.rotation * Math.PI) / 180)
+  ctx.translate(
+    anchorX + motion.offsetX + combinedMotion.offsetX,
+    anchorY + motion.offsetY + combinedMotion.offsetY
+  )
+  const totalRot = style.rotation + combinedMotion.rotationDeg
+  if (Math.abs(totalRot) > 0.05) {
+    ctx.rotate((totalRot * Math.PI) / 180)
   }
-  ctx.scale(motion.scale, motion.scale)
+  ctx.scale(motion.scale * combinedMotion.scaleX, motion.scale * combinedMotion.scaleY)
+  if (combinedMotion.blurPx > 0.25) {
+    ctx.filter = `blur(${combinedMotion.blurPx.toFixed(1)}px)`
+  }
+
+  const effectiveStyleForGlyphs: TextStyleCore = combinedMotion.colorOverride
+    ? { ...style, color: combinedMotion.colorOverride }
+    : style
+
+  const hasBubble = Boolean(style.bubble && style.bubble.id !== 'none')
 
   // Curved / Arc Text for single-line overlay
   if (
     style.curve.enabled &&
     !style.background.enabled &&
+    !hasBubble &&
     Math.abs(style.curve.strength) >= 0.5
   ) {
     const joined = linesToDraw.join(' ')
@@ -905,7 +1016,7 @@ function drawTextOverlayClip(
         basePx,
         0,
         scaleFactor,
-        style,
+        effectiveStyleForGlyphs,
         false,
         motion.glowBoost
       )
@@ -927,7 +1038,11 @@ function drawTextOverlayClip(
     return 0
   }
 
-  if (style.background.enabled) {
+  if (hasBubble && style.bubble) {
+    drawSpeechBubble(ctx, style.bubble, maxW, totalH, scaleFactor)
+  }
+
+  if (!hasBubble && style.background.enabled) {
     const bg = style.background
     const padX = bg.padX * scaleFactor
     const padY = bg.padY * scaleFactor
@@ -977,12 +1092,12 @@ function drawTextOverlayClip(
       basePx,
       trackingPx,
       scaleFactor,
-      style,
+      effectiveStyleForGlyphs,
       false,
       motion.glowBoost
     )
     if (style.underline) {
-      ctx.fillStyle = style.color
+      ctx.fillStyle = effectiveStyleForGlyphs.color
       ctx.fillRect(-lw / 2, basePx * 0.44, lw, Math.max(2, basePx * 0.065))
     }
     ctx.restore()

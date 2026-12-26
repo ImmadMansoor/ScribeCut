@@ -130,7 +130,80 @@ export type CaptionAnimationId =
   | 'typewriter'
   | 'karaoke-pill'
   | 'glow-pulse'
+  | 'elastic'
+  | 'wave'
+  | 'glitch'
   | 'none'
+
+export type InAnimationId =
+  | 'none'
+  | 'fade-in'
+  | 'pop-in'
+  | 'bounce-in'
+  | 'slide-in-up'
+  | 'slide-in-down'
+  | 'slide-in-left'
+  | 'slide-in-right'
+  | 'zoom-in'
+  | 'spin-in'
+  | 'rise-blur'
+  | 'elastic-in'
+  | 'flip-in'
+  | 'drop-in'
+
+export type OutAnimationId =
+  | 'none'
+  | 'fade-out'
+  | 'pop-out'
+  | 'zoom-out'
+  | 'slide-out-up'
+  | 'slide-out-down'
+  | 'slide-out-left'
+  | 'slide-out-right'
+
+export type LoopAnimationId =
+  | 'none'
+  | 'pulse'
+  | 'shake'
+  | 'wobble'
+  | 'wave'
+  | 'flash'
+  | 'float-drift'
+  | 'rainbow'
+
+export type SpeechBubbleId =
+  | 'none'
+  | 'classic-speech'
+  | 'speech-right'
+  | 'thought-cloud'
+  | 'shout-burst'
+  | 'chat-pill'
+  | 'tape-strip'
+  | 'cyber-hud'
+  | 'ribbon-banner'
+  | 'sticky-note'
+  | 'quote-bracket'
+  | 'pixel-dialog'
+
+export interface TextBubbleStyle {
+  id: SpeechBubbleId
+  fillColor: string
+  strokeColor: string
+  strokeWidth: number // 0..10
+  opacity: number // 0..100
+  padX: number // 10..64
+  padY: number // 8..48
+  flipX: boolean
+}
+
+export interface TextMotionConfig {
+  inPreset: InAnimationId
+  outPreset: OutAnimationId
+  loopPreset: LoopAnimationId
+  inDuration: number // 0.1..1.5 seconds
+  outDuration: number // 0.1..1.5 seconds
+  loopSpeed: number // 0.5..3.0 multiplier
+}
 
 export interface TextStrokeStyle {
   enabled: boolean
@@ -191,6 +264,8 @@ export interface TextStyleCore {
   positionY: number // 10..90 (% from top)
   rotation: number // -180..180 deg
   animation: CaptionAnimationId
+  motion?: TextMotionConfig
+  bubble?: TextBubbleStyle
   stroke: TextStrokeStyle
   background: TextBackgroundStyle
   glow: TextGlowStyle

@@ -24,6 +24,7 @@ import {
   exportCleanTranscript,
   exportEditedMp4,
   exportEditedSrt,
+  exportEditedVtt,
   exportFcpxml,
 } from './engine/exporters'
 import { loadCustomFontFile } from './engine/fontManager'
@@ -38,8 +39,14 @@ import {
   trimVideoClipEdge,
   type TimelineMarkerHighlight,
 } from './engine/multiTrack'
-import { parseSubtitleFile } from './engine/srtParser'
+import { type SpeechBubblePreset } from './engine/speechBubbles'
 import {
+  cuesToRawWordChunks,
+  parseSubtitleCues,
+  shiftTranscriptTokens,
+} from './engine/subtitleEngine'
+import {
+  createBaseTextStyle,
   createDefaultCaptionSettings,
   createTextOverlayFromTemplate,
   loadSavedPresets,
@@ -1119,23 +1126,33 @@ export default function App() {
 
   const handleImportSrt = useCallback(
     async (srtFile: File) => {
-      if (!activeTranscriptAsset?.analysis) return
-      const text = await srtFile.text()
-      const words = parseSubtitleFile(text)
-      if (words.length === 0) {
-        showToast('Could not parse any words from that subtitle file.')
+      if (!activeTranscriptAsset) {
+        showToast('Import a video clip first before loading subtitles.')
         return
       }
-      const silences = detectSilences(
-        activeTranscriptAsset.analysis.rmsDb,
-        activeTranscriptAsset.analysis.frameDuration,
-        activeTranscriptAsset.analysis.duration,
-        silence
-      )
+      const text = await srtFile.text()
+      const parsed = parseSubtitleCues(text)
+      const words = cuesToRawWordChunks(parsed.cues)
+      if (words.length === 0) {
+        showToast('Could not parse any cues from that subtitle file (.SRT / .VTT / .SBV).')
+        return
+      }
+      const silences = activeTranscriptAsset.analysis
+        ? detectSilences(
+            activeTranscriptAsset.analysis.rmsDb,
+            activeTranscriptAsset.analysis.frameDuration,
+            activeTranscriptAsset.analysis.duration,
+            silence
+          )
+        : []
+      const duration =
+        activeTranscriptAsset.analysis?.duration ||
+        activeTranscriptAsset.duration ||
+        words[words.length - 1].end
       const built = buildTranscriptTokens(
         words,
         silences,
-        activeTranscriptAsset.analysis.duration,
+        duration,
         silence.minSilenceSec
       )
       pushHistory()
@@ -1147,9 +1164,115 @@ export default function App() {
           [activeTranscriptAsset.id]: { ...target, rawWords: words, tokens: built },
         }
       })
-      showToast(`Imported ${words.length} words from ${srtFile.name}`)
+      showToast(
+        `Imported ${parsed.cues.length} cues (${words.length} words) from ${srtFile.name}`
+      )
     },
     [activeTranscriptAsset, silence, pushHistory, showToast]
+  )
+
+  const handleShiftCaptionTiming = useCallback(
+    (offsetSec: number) => {
+      if (!resolvedTranscriptAssetId) return
+      const asset = assetsRef.current[resolvedTranscriptAssetId]
+      if (!asset) return
+      updateAssetTokens(resolvedTranscriptAssetId, (prev) =>
+        shiftTranscriptTokens(prev, offsetSec, asset.duration || undefined)
+      )
+      showToast(
+        `Shifted captions ${offsetSec > 0 ? '+' : ''}${offsetSec.toFixed(2)}s`
+      )
+    },
+    [resolvedTranscriptAssetId, updateAssetTokens, showToast]
+  )
+
+  const handleApplySpeechBubble = useCallback(
+    (preset: SpeechBubblePreset, asNewOverlay: boolean) => {
+      if (asNewOverlay) {
+        const start = Math.max(0, currentEditedTime)
+        const dur = Math.min(4, Math.max(1.8, (totalDuration || 10) - start))
+        const tpl: TextOverlayTemplate = {
+          id: `bubble-${preset.id}`,
+          name: preset.name,
+          category: 'Bubble',
+          sampleText: preset.name.toUpperCase(),
+          style: createBaseTextStyle({
+            fontFamily: `'Montserrat', 'Inter', sans-serif`,
+            fontSize: 88,
+            fontWeight: 'black',
+            color: preset.suggestedTextColor,
+            activeColor: preset.suggestedActiveColor,
+            positionY: 28,
+            animation: 'none',
+            motion: {
+              inPreset: 'pop-in',
+              outPreset: 'pop-out',
+              loopPreset: 'none',
+              inDuration: 0.35,
+              outDuration: 0.25,
+              loopSpeed: 1,
+            },
+            bubble: preset.defaultStyle,
+            stroke: { enabled: false, color: '#000000', width: 0 },
+            shadow: { enabled: false, color: '#000000', opacity: 0, blur: 0, distance: 0, angle: 90 },
+          }),
+        }
+        const nextClip = createTextOverlayFromTemplate(tpl, start, dur)
+        pushHistory()
+        setTextOverlays((prev) => [...prev, nextClip])
+        setSelectedTimelineItem({ kind: 'text', id: nextClip.id })
+        showToast(`Added "${preset.name}" bubble to Track T1`)
+        return
+      }
+
+      if (selectedTimelineItem?.kind === 'text') {
+        setTextOverlays((prev) =>
+          prev.map((c) =>
+            c.id === selectedTimelineItem.id
+              ? {
+                  ...c,
+                  style: {
+                    ...c.style,
+                    bubble: structuredClone(preset.defaultStyle),
+                    color:
+                      preset.id === 'none'
+                        ? c.style.color
+                        : preset.suggestedTextColor,
+                    curve:
+                      preset.id !== 'none'
+                        ? { ...c.style.curve, enabled: false }
+                        : c.style.curve,
+                  },
+                }
+              : c
+          )
+        )
+        showToast(
+          preset.id === 'none'
+            ? 'Removed speech bubble'
+            : `Applied "${preset.name}" to text layer`
+        )
+      } else {
+        setCaptions((prev) => ({
+          ...prev,
+          enabled: true,
+          bubble: structuredClone(preset.defaultStyle),
+          color: preset.id === 'none' ? prev.color : preset.suggestedTextColor,
+          activeColor:
+            preset.id === 'none' ? prev.activeColor : preset.suggestedActiveColor,
+          curve:
+            preset.id !== 'none'
+              ? { ...prev.curve, enabled: false }
+              : prev.curve,
+        }))
+        showToast(
+          preset.id === 'none'
+            ? 'Removed speech bubble from captions'
+            : `Applied "${preset.name}" to captions`
+        )
+      }
+    },
+    [currentEditedTime, totalDuration, selectedTimelineItem, pushHistory, showToast]
   )
 
   const handleExportMp4 = useCallback(async () => {
@@ -1460,7 +1583,16 @@ export default function App() {
                     ? selectedTextOverlay.style.fontFamily
                     : captions.fontFamily
                 }
+                activeBubbleId={
+                  selectedTextOverlay
+                    ? selectedTextOverlay.style.bubble?.id ?? 'none'
+                    : captions.bubble?.id ?? 'none'
+                }
+                activeStyleForPreview={
+                  selectedTextOverlay ? selectedTextOverlay.style : captions
+                }
                 customFonts={customFonts}
+                hasActiveVideo={Boolean(activeTranscriptAsset)}
                 onAddTextOverlay={handleAddTextOverlay}
                 onSelectTextOverlay={(id) => {
                   setSelectedTimelineItem({ kind: 'text', id })
@@ -1480,6 +1612,8 @@ export default function App() {
                     setSelectedTimelineItem(null)
                   }
                 }}
+                onApplySpeechBubble={handleApplySpeechBubble}
+                onHoverPreviewStyle={setHoverPreviewStyle}
                 onSelectFont={(fontFamily) => {
                   if (selectedTextOverlay) {
                     handleUpdateTextOverlay(selectedTextOverlay.id, {
@@ -1528,6 +1662,36 @@ export default function App() {
                   })
                   showToast('Reset caption block to global style')
                 }}
+                onImportSubtitleFile={(file) => void handleImportSrt(file)}
+                onExportSrt={() => {
+                  if (!activeTranscriptAsset) return
+                  const assetSegs = computeKeptSegments(
+                    activeTranscriptAsset.tokens,
+                    activeTranscriptAsset.duration
+                  )
+                  exportEditedSrt(
+                    activeTranscriptAsset.tokens,
+                    assetSegs,
+                    captions.wordsPerLine,
+                    baseName
+                  )
+                  showToast('Exported re-timed .SRT subtitles!')
+                }}
+                onExportVtt={() => {
+                  if (!activeTranscriptAsset) return
+                  const assetSegs = computeKeptSegments(
+                    activeTranscriptAsset.tokens,
+                    activeTranscriptAsset.duration
+                  )
+                  exportEditedVtt(
+                    activeTranscriptAsset.tokens,
+                    assetSegs,
+                    captions.wordsPerLine,
+                    baseName
+                  )
+                  showToast('Exported re-timed .VTT (WebVTT) subtitles!')
+                }}
+                onShiftCaptionTiming={handleShiftCaptionTiming}
               />
             )}
 
@@ -1777,6 +1941,20 @@ export default function App() {
                   baseName
                 )
                 showToast('Exported re-timed .SRT subtitles!')
+              }}
+              onExportVtt={() => {
+                if (!activeTranscriptAsset) return
+                const assetSegs = computeKeptSegments(
+                  activeTranscriptAsset.tokens,
+                  activeTranscriptAsset.duration
+                )
+                exportEditedVtt(
+                  activeTranscriptAsset.tokens,
+                  assetSegs,
+                  captions.wordsPerLine,
+                  baseName
+                )
+                showToast('Exported re-timed .VTT (WebVTT) subtitles!')
               }}
               onExportFcpxml={() => {
                 if (!activeTranscriptAsset) return

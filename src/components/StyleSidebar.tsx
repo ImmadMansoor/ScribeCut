@@ -28,6 +28,16 @@ import { useMemo, useState } from 'react'
 import { resolveEffectiveCaptionStyle } from '../engine/captionRenderer'
 import { getAllFontOptions } from '../engine/fontManager'
 import {
+  createDefaultTextMotion,
+  IN_ANIMATION_PRESETS,
+  LOOP_ANIMATION_PRESETS,
+  OUT_ANIMATION_PRESETS,
+} from '../engine/motionEngine'
+import {
+  createDefaultBubbleStyle,
+  SPEECH_BUBBLE_PRESETS,
+} from '../engine/speechBubbles'
+import {
   CAPTION_ANIMATIONS,
   VISUAL_CAPTION_PRESETS,
 } from '../engine/textPresets'
@@ -74,6 +84,7 @@ interface StyleSidebarProps {
   onSilenceChange: (next: SilenceSettings) => void
   onExportMp4: () => void
   onExportSrt: () => void
+  onExportVtt: () => void
   onExportFcpxml: () => void
   onExportTxt: () => void
 }
@@ -185,10 +196,12 @@ export function StyleSidebar({
   onSilenceChange,
   onExportMp4,
   onExportSrt,
+  onExportVtt,
   onExportFcpxml,
   onExportTxt,
 }: StyleSidebarProps) {
   const [tab, setTab] = useState<'captions' | 'cuts' | 'export'>('captions')
+  const [animTab, setAnimTab] = useState<'word' | 'in' | 'out' | 'loop'>('word')
   const [presetNameDraft, setPresetNameDraft] = useState('')
   const [showSavePreset, setShowSavePreset] = useState(false)
 
@@ -207,6 +220,15 @@ export function StyleSidebar({
     return captions
   }, [selectedTextOverlay, targetingSingleCaptionBlock, selectedCaptionGroupId, captions])
 
+  const activeMotion = useMemo(
+    () => createDefaultTextMotion(activeStyle.motion),
+    [activeStyle.motion]
+  )
+  const activeBubble = useMemo(
+    () => createDefaultBubbleStyle(activeStyle.bubble),
+    [activeStyle.bubble]
+  )
+
   // Unified updater for any TextStyleCore patch
   const patchActiveStyle = (
     patch: Partial<TextStyleCore>,
@@ -216,6 +238,12 @@ export function StyleSidebar({
       const merged: TextStyleCore = {
         ...selectedTextOverlay.style,
         ...patch,
+        motion: patch.motion
+          ? createDefaultTextMotion({ ...selectedTextOverlay.style.motion, ...patch.motion })
+          : selectedTextOverlay.style.motion,
+        bubble: patch.bubble
+          ? createDefaultBubbleStyle({ ...selectedTextOverlay.style.bubble, ...patch.bubble })
+          : selectedTextOverlay.style.bubble,
         stroke: patch.stroke
           ? { ...selectedTextOverlay.style.stroke, ...patch.stroke }
           : selectedTextOverlay.style.stroke,
@@ -232,8 +260,8 @@ export function StyleSidebar({
           ? { ...selectedTextOverlay.style.curve, ...patch.curve }
           : selectedTextOverlay.style.curve,
       }
-      // Enforce CapCut rule: background & curve are mutually exclusive
-      if (patch.background?.enabled) {
+      // Enforce CapCut rule: background/bubble & curve are mutually exclusive
+      if (patch.background?.enabled || (patch.bubble && patch.bubble.id !== 'none')) {
         merged.curve = { ...merged.curve, enabled: false }
       }
       onUpdateTextOverlay(selectedTextOverlay.id, { style: merged })
@@ -245,6 +273,12 @@ export function StyleSidebar({
       const nextOv: Partial<TextStyleCore> = {
         ...prevOv,
         ...patch,
+        motion: patch.motion
+          ? createDefaultTextMotion({ ...activeMotion, ...patch.motion })
+          : prevOv.motion,
+        bubble: patch.bubble
+          ? createDefaultBubbleStyle({ ...activeBubble, ...patch.bubble })
+          : prevOv.bubble,
         stroke: patch.stroke
           ? { ...activeStyle.stroke, ...patch.stroke }
           : prevOv.stroke,
@@ -259,7 +293,7 @@ export function StyleSidebar({
           ? { ...activeStyle.curve, ...patch.curve }
           : prevOv.curve,
       }
-      if (patch.background?.enabled) {
+      if (patch.background?.enabled || (patch.bubble && patch.bubble.id !== 'none')) {
         nextOv.curve = { ...activeStyle.curve, enabled: false }
       }
       onCaptionsChange({
@@ -282,6 +316,12 @@ export function StyleSidebar({
         patch.textCase !== undefined
           ? patch.textCase === 'upper'
           : captions.textCase === 'upper',
+      motion: patch.motion
+        ? createDefaultTextMotion({ ...captions.motion, ...patch.motion })
+        : captions.motion,
+      bubble: patch.bubble
+        ? createDefaultBubbleStyle({ ...captions.bubble, ...patch.bubble })
+        : captions.bubble,
       stroke: patch.stroke
         ? { ...captions.stroke, ...patch.stroke }
         : captions.stroke,
@@ -296,7 +336,7 @@ export function StyleSidebar({
         ? { ...captions.curve, ...patch.curve }
         : captions.curve,
     }
-    if (patch.background?.enabled) {
+    if (patch.background?.enabled || (patch.bubble && patch.bubble.id !== 'none')) {
       nextCaptions.curve = { ...nextCaptions.curve, enabled: false }
     }
     onCaptionsChange(nextCaptions)
@@ -561,54 +601,318 @@ export function StyleSidebar({
               )}
             </div>
 
-            {/* Hover-Animated Caption Animation Selector */}
+            {/* Phase 3: 4-Tab Hover-Animated Motion Studio (Word | In | Out | Loop) */}
             <CollapsibleSection
-              title="Animation"
-              badge={activeStyle.animation}
+              title="Animations"
+              badge={
+                [
+                  activeStyle.animation !== 'none' ? activeStyle.animation : null,
+                  activeMotion.inPreset !== 'none' ? activeMotion.inPreset : null,
+                  activeMotion.outPreset !== 'none' ? activeMotion.outPreset : null,
+                  activeMotion.loopPreset !== 'none' ? activeMotion.loopPreset : null,
+                ]
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .join(' • ') || 'static'
+              }
               defaultOpen
             >
-              <div className="grid grid-cols-3 gap-1.5">
-                {CAPTION_ANIMATIONS.map((anim) => {
-                  const active = activeStyle.animation === anim.id
-                  return (
-                    <button
-                      key={anim.id}
-                      type="button"
-                      title={anim.tagline}
-                      onMouseEnter={() =>
-                        onHoverPreviewStyle({ ...activeStyle, animation: anim.id })
-                      }
-                      onMouseLeave={() => onHoverPreviewStyle(null)}
-                      onClick={() => {
-                        onHoverPreviewStyle(null)
-                        patchActiveStyle({ animation: anim.id })
-                      }}
-                      className={`group sc-hover-card p-1.5 border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
-                        active
-                          ? 'border-[#C6FF34] bg-[#C6FF34]/12'
-                          : 'border-[#222229] hover:border-[#7F3AED]'
-                      }`}
-                    >
-                      <div className="h-5 flex items-center justify-center">
-                        <span
-                          className={`sc-hover-anim ${anim.hoverClass} font-display text-[11px] font-bold uppercase ${
-                            anim.id === 'karaoke-pill'
-                              ? 'px-1.5 py-0.2 bg-[#C6FF34] text-black rounded-sm'
-                              : anim.id === 'glow-pulse'
-                              ? 'text-[#22D3EE]'
-                              : 'text-white'
+              {/* Sub-tabs: Word | In | Out | Loop */}
+              <div className="grid grid-cols-4 border border-[#262630] bg-[#0A0A0E]">
+                {(
+                  [
+                    { id: 'word', label: 'Word', activeDot: activeStyle.animation !== 'none' },
+                    { id: 'in', label: 'In', activeDot: activeMotion.inPreset !== 'none' },
+                    { id: 'out', label: 'Out', activeDot: activeMotion.outPreset !== 'none' },
+                    { id: 'loop', label: 'Loop', activeDot: activeMotion.loopPreset !== 'none' },
+                  ] as const
+                ).map((at) => (
+                  <button
+                    key={at.id}
+                    type="button"
+                    onClick={() => setAnimTab(at.id)}
+                    className={`py-1.5 font-mono-tech text-[9px] font-bold uppercase inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                      animTab === at.id
+                        ? 'bg-[#C6FF34] text-black'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <span>{at.label}</span>
+                    {at.activeDot && (
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          animTab === at.id ? 'bg-black' : 'bg-[#C6FF34]'
+                        }`}
+                      />
+                    )}
+                  </button>
+                ))}
+              </div>
+
+              {animTab === 'word' && (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {CAPTION_ANIMATIONS.map((anim) => {
+                    const active = activeStyle.animation === anim.id
+                    return (
+                      <button
+                        key={anim.id}
+                        type="button"
+                        title={anim.tagline}
+                        onMouseEnter={() =>
+                          onHoverPreviewStyle({ ...activeStyle, animation: anim.id })
+                        }
+                        onMouseLeave={() => onHoverPreviewStyle(null)}
+                        onClick={() => {
+                          onHoverPreviewStyle(null)
+                          patchActiveStyle({ animation: anim.id })
+                        }}
+                        className={`group sc-hover-card p-1.5 border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
+                          active
+                            ? 'border-[#C6FF34] bg-[#C6FF34]/12'
+                            : 'border-[#222229] hover:border-[#7F3AED]'
+                        }`}
+                      >
+                        <div className="h-5 flex items-center justify-center">
+                          <span
+                            className={`sc-hover-anim ${anim.hoverClass} font-display text-[11px] font-bold uppercase ${
+                              anim.id === 'karaoke-pill'
+                                ? 'px-1.5 py-0.2 bg-[#C6FF34] text-black rounded-sm'
+                                : anim.id === 'glow-pulse'
+                                ? 'text-[#22D3EE]'
+                                : 'text-white'
+                            }`}
+                          >
+                            Aa
+                          </span>
+                        </div>
+                        <div className="font-mono-tech text-[8px] uppercase text-zinc-400 truncate mt-0.5">
+                          {anim.name}
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
+              {animTab === 'in' && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {IN_ANIMATION_PRESETS.map((anim) => {
+                      const active = activeMotion.inPreset === anim.id
+                      return (
+                        <button
+                          key={anim.id}
+                          type="button"
+                          title={anim.tagline}
+                          onMouseEnter={() =>
+                            onHoverPreviewStyle({
+                              ...activeStyle,
+                              motion: { ...activeMotion, inPreset: anim.id },
+                            })
+                          }
+                          onMouseLeave={() => onHoverPreviewStyle(null)}
+                          onClick={() => {
+                            onHoverPreviewStyle(null)
+                            patchActiveStyle({
+                              motion: { ...activeMotion, inPreset: anim.id },
+                            })
+                          }}
+                          className={`group sc-hover-card p-1.5 border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
+                            active
+                              ? 'border-[#C6FF34] bg-[#C6FF34]/12'
+                              : 'border-[#222229] hover:border-[#7F3AED]'
                           }`}
                         >
-                          Aa
-                        </span>
-                      </div>
-                      <div className="font-mono-tech text-[8px] uppercase text-zinc-400 truncate mt-0.5">
-                        {anim.name}
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
+                          <div className="h-5 flex items-center justify-center">
+                            <span
+                              className={`sc-hover-anim ${anim.hoverClass} font-display text-[11px] font-bold uppercase text-[#C6FF34]`}
+                              style={
+                                anim.slideAngleDeg !== undefined
+                                  ? ({ '--sc-angle': `${anim.slideAngleDeg}deg` } as React.CSSProperties)
+                                  : undefined
+                              }
+                            >
+                              Aa
+                            </span>
+                          </div>
+                          <div className="font-mono-tech text-[8px] uppercase text-zinc-400 truncate mt-0.5">
+                            {anim.name}
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div>
+                    <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                      <span className="text-zinc-400 uppercase">In Duration</span>
+                      <span className="text-[#C6FF34]">
+                        {activeMotion.inDuration.toFixed(2)}s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={1.5}
+                      step={0.05}
+                      value={activeMotion.inDuration}
+                      onChange={(e) =>
+                        patchActiveStyle({
+                          motion: {
+                            ...activeMotion,
+                            inDuration: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {animTab === 'out' && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {OUT_ANIMATION_PRESETS.map((anim) => {
+                      const active = activeMotion.outPreset === anim.id
+                      return (
+                        <button
+                          key={anim.id}
+                          type="button"
+                          title={anim.tagline}
+                          onMouseEnter={() =>
+                            onHoverPreviewStyle({
+                              ...activeStyle,
+                              motion: { ...activeMotion, outPreset: anim.id },
+                            })
+                          }
+                          onMouseLeave={() => onHoverPreviewStyle(null)}
+                          onClick={() => {
+                            onHoverPreviewStyle(null)
+                            patchActiveStyle({
+                              motion: { ...activeMotion, outPreset: anim.id },
+                            })
+                          }}
+                          className={`group sc-hover-card p-1.5 border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
+                            active
+                              ? 'border-[#C6FF34] bg-[#C6FF34]/12'
+                              : 'border-[#222229] hover:border-[#7F3AED]'
+                          }`}
+                        >
+                          <div className="h-5 flex items-center justify-center">
+                            <span
+                              className={`sc-hover-anim ${anim.hoverClass} font-display text-[11px] font-bold uppercase text-[#22D3EE]`}
+                              style={
+                                anim.slideAngleDeg !== undefined
+                                  ? ({ '--sc-angle': `${anim.slideAngleDeg}deg` } as React.CSSProperties)
+                                  : undefined
+                              }
+                            >
+                              Aa
+                            </span>
+                          </div>
+                          <div className="font-mono-tech text-[8px] uppercase text-zinc-400 truncate mt-0.5">
+                            {anim.name}
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div>
+                    <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                      <span className="text-zinc-400 uppercase">Out Duration</span>
+                      <span className="text-[#C6FF34]">
+                        {activeMotion.outDuration.toFixed(2)}s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={1.5}
+                      step={0.05}
+                      value={activeMotion.outDuration}
+                      onChange={(e) =>
+                        patchActiveStyle({
+                          motion: {
+                            ...activeMotion,
+                            outDuration: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {animTab === 'loop' && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {LOOP_ANIMATION_PRESETS.map((anim) => {
+                      const active = activeMotion.loopPreset === anim.id
+                      return (
+                        <button
+                          key={anim.id}
+                          type="button"
+                          title={anim.tagline}
+                          onMouseEnter={() =>
+                            onHoverPreviewStyle({
+                              ...activeStyle,
+                              motion: { ...activeMotion, loopPreset: anim.id },
+                            })
+                          }
+                          onMouseLeave={() => onHoverPreviewStyle(null)}
+                          onClick={() => {
+                            onHoverPreviewStyle(null)
+                            patchActiveStyle({
+                              motion: { ...activeMotion, loopPreset: anim.id },
+                            })
+                          }}
+                          className={`group sc-hover-card p-1.5 border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
+                            active
+                              ? 'border-[#C6FF34] bg-[#C6FF34]/12'
+                              : 'border-[#222229] hover:border-[#7F3AED]'
+                          }`}
+                        >
+                          <div className="h-5 flex items-center justify-center">
+                            <span
+                              className={`sc-hover-anim ${anim.hoverClass} font-display text-[11px] font-bold uppercase text-[#d8b4fe]`}
+                            >
+                              Aa
+                            </span>
+                          </div>
+                          <div className="font-mono-tech text-[8px] uppercase text-zinc-400 truncate mt-0.5">
+                            {anim.name}
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div>
+                    <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                      <span className="text-zinc-400 uppercase">Loop Speed</span>
+                      <span className="text-[#C6FF34]">
+                        {activeMotion.loopSpeed.toFixed(1)}x
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={3.0}
+                      step={0.1}
+                      value={activeMotion.loopSpeed}
+                      onChange={(e) =>
+                        patchActiveStyle({
+                          motion: {
+                            ...activeMotion,
+                            loopSpeed: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full"
+                    />
+                  </div>
+                </div>
+              )}
             </CollapsibleSection>
 
             {/* Basic Typography */}
@@ -1077,6 +1381,163 @@ export function StyleSidebar({
                   className="w-full"
                 />
               </div>
+            </CollapsibleSection>
+
+            {/* Speech Bubble (Phase 3 Vector SVG Shapes) */}
+            <CollapsibleSection
+              title="Speech Bubble"
+              enabled={activeBubble.id !== 'none'}
+              badge={activeBubble.id !== 'none' ? activeBubble.id : undefined}
+              onToggle={(enabled) =>
+                patchActiveStyle({
+                  bubble: {
+                    ...activeBubble,
+                    id: enabled ? 'classic-speech' : 'none',
+                  },
+                })
+              }
+            >
+              <div className="grid grid-cols-4 gap-1">
+                {SPEECH_BUBBLE_PRESETS.map((bp) => {
+                  const isSel = activeBubble.id === bp.id
+                  return (
+                    <button
+                      key={bp.id}
+                      type="button"
+                      title={bp.name}
+                      onMouseEnter={() =>
+                        onHoverPreviewStyle({
+                          ...activeStyle,
+                          bubble: bp.defaultStyle,
+                        })
+                      }
+                      onMouseLeave={() => onHoverPreviewStyle(null)}
+                      onClick={() => {
+                        onHoverPreviewStyle(null)
+                        patchActiveStyle({
+                          bubble: bp.defaultStyle,
+                        })
+                      }}
+                      className={`h-9 border bg-[#0A0A0E] flex items-center justify-center p-1 cursor-pointer transition-colors ${
+                        isSel
+                          ? 'border-[#C6FF34] bg-[#C6FF34]/12'
+                          : 'border-[#222229] hover:border-[#7F3AED]'
+                      }`}
+                    >
+                      {bp.id === 'none' ? (
+                        <span className="font-mono-tech text-[8px] uppercase text-zinc-500">
+                          Off
+                        </span>
+                      ) : (
+                        <svg viewBox="0 0 120 70" className="w-full h-full">
+                          <path
+                            d={bp.previewSvgPath}
+                            fill={
+                              bp.id === 'quote-bracket'
+                                ? 'none'
+                                : bp.defaultStyle.fillColor
+                            }
+                            stroke={bp.defaultStyle.strokeColor}
+                            strokeWidth="4"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+
+              {activeBubble.id !== 'none' && (
+                <div className="space-y-2 pt-1.5 border-t border-[#18181F]">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-mono-tech text-[9px] uppercase text-zinc-400">
+                        Fill
+                      </span>
+                      <input
+                        type="color"
+                        value={activeBubble.fillColor}
+                        onChange={(e) =>
+                          patchActiveStyle({
+                            bubble: { ...activeBubble, fillColor: e.target.value },
+                          })
+                        }
+                        className="w-6 h-5 bg-transparent border border-[#333340] cursor-pointer"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-mono-tech text-[9px] uppercase text-zinc-400">
+                        Stroke
+                      </span>
+                      <input
+                        type="color"
+                        value={activeBubble.strokeColor}
+                        onChange={(e) =>
+                          patchActiveStyle({
+                            bubble: { ...activeBubble, strokeColor: e.target.value },
+                          })
+                        }
+                        className="w-6 h-5 bg-transparent border border-[#333340] cursor-pointer"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                        <span className="text-zinc-400 uppercase">Opacity</span>
+                        <span className="text-[#C6FF34]">{activeBubble.opacity}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={15}
+                        max={100}
+                        value={activeBubble.opacity}
+                        onChange={(e) =>
+                          patchActiveStyle({
+                            bubble: { ...activeBubble, opacity: Number(e.target.value) },
+                          })
+                        }
+                        className="w-full"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                        <span className="text-zinc-400 uppercase">Border</span>
+                        <span className="text-[#C6FF34]">{activeBubble.strokeWidth}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={10}
+                        step={0.5}
+                        value={activeBubble.strokeWidth}
+                        onChange={(e) =>
+                          patchActiveStyle({
+                            bubble: { ...activeBubble, strokeWidth: Number(e.target.value) },
+                          })
+                        }
+                        className="w-full"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="flex items-center justify-between text-[11px] text-zinc-300 cursor-pointer">
+                    <span>Flip Bubble Horizontally</span>
+                    <input
+                      type="checkbox"
+                      checked={activeBubble.flipX}
+                      onChange={(e) =>
+                        patchActiveStyle({
+                          bubble: { ...activeBubble, flipX: e.target.checked },
+                        })
+                      }
+                      className="accent-[#C6FF34] w-3.5 h-3.5"
+                    />
+                  </label>
+                </div>
+              )}
             </CollapsibleSection>
 
             {/* Background (Box / Pill + Radius + Padding + Offset) */}
@@ -1872,6 +2333,19 @@ export function StyleSidebar({
                 <span className="inline-flex items-center gap-2">
                   <Subtitles className="w-4 h-4 text-[#C6FF34]" />
                   Re-Timed Subtitles (.SRT)
+                </span>
+                <Download className="w-3.5 h-3.5 text-zinc-400" />
+              </button>
+
+              <button
+                type="button"
+                disabled={videoClipCount === 0}
+                onClick={onExportVtt}
+                className="w-full py-2.5 px-3 bg-black hover:border-[#22D3EE] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Subtitles className="w-4 h-4 text-[#22D3EE]" />
+                  WebVTT Subtitles (.VTT)
                 </span>
                 <Download className="w-3.5 h-3.5 text-zinc-400" />
               </button>

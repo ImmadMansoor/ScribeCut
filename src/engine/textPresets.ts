@@ -6,6 +6,8 @@ import type {
   TextOverlayClip,
   TextStyleCore,
 } from '../types/editor'
+import { createDefaultTextMotion } from './motionEngine'
+import { createDefaultBubbleStyle } from './speechBubbles'
 
 const SAVED_PRESETS_KEY = 'scribecut.savedPresets.v1'
 
@@ -20,10 +22,13 @@ export interface CaptionAnimationMeta {
 export const CAPTION_ANIMATIONS: CaptionAnimationMeta[] = [
   { id: 'pop', name: 'Pop', tagline: 'Snappy spring scale', hoverClass: 'sc-anim-pop' },
   { id: 'bounce', name: 'Bounce', tagline: 'Playful jump-in', hoverClass: 'sc-anim-bounce' },
+  { id: 'elastic', name: 'Elastic', tagline: 'Rubber-band word spring', hoverClass: 'sc-anim-elastic' },
   { id: 'slide-up', name: 'Slide Up', tagline: 'Clean upward rise', hoverClass: 'sc-anim-slide-up' },
   { id: 'zoom', name: 'Zoom', tagline: 'Punchy zoom focus', hoverClass: 'sc-anim-zoom' },
   { id: 'karaoke-pill', name: 'Highlight Pill', tagline: 'Active word pill', hoverClass: 'sc-anim-pill' },
   { id: 'glow-pulse', name: 'Glow Pulse', tagline: 'Neon pulse aura', hoverClass: 'sc-anim-glow' },
+  { id: 'wave', name: 'Wave', tagline: 'Rhythmic word wave', hoverClass: 'sc-anim-wave' },
+  { id: 'glitch', name: 'Glitch', tagline: 'Cyber RGB jitter', hoverClass: 'sc-anim-shake' },
   { id: 'typewriter', name: 'Typewriter', tagline: 'Reveal word-by-word', hoverClass: 'sc-anim-typewriter' },
   { id: 'fade', name: 'Fade', tagline: 'Smooth editorial fade', hoverClass: 'sc-anim-fade' },
   { id: 'none', name: 'Static', tagline: 'No motion', hoverClass: '' },
@@ -49,6 +54,8 @@ export function createBaseTextStyle(
     positionY: 78,
     rotation: 0,
     animation: 'pop',
+    motion: createDefaultTextMotion(overrides.motion),
+    bubble: createDefaultBubbleStyle(overrides.bubble),
     stroke: {
       enabled: true,
       color: '#000000',
@@ -89,6 +96,8 @@ export function createBaseTextStyle(
       ...(overrides.curve ?? {}),
     },
     ...overrides,
+    ...(overrides.motion ? { motion: createDefaultTextMotion(overrides.motion) } : {}),
+    ...(overrides.bubble ? { bubble: createDefaultBubbleStyle(overrides.bubble) } : {}),
   }
 }
 
@@ -361,16 +370,36 @@ export function createDefaultCaptionSettings(): CaptionSettings {
   }
 }
 
+export type TextTemplateCategory =
+  | 'Title'
+  | 'Lower Third'
+  | 'Social'
+  | 'Callout'
+  | 'Bubble'
+  | 'Neon'
+  | 'Badge'
+
+export const TEXT_TEMPLATE_CATEGORIES: TextTemplateCategory[] = [
+  'Title',
+  'Lower Third',
+  'Social',
+  'Callout',
+  'Bubble',
+  'Neon',
+  'Badge',
+]
+
 export interface TextOverlayTemplate {
   id: string
   name: string
-  category: 'Title' | 'Lower Third' | 'Callout' | 'Neon' | 'Badge'
+  category: TextTemplateCategory
   sampleText: string
   style: TextStyleCore
 }
 
 /**
- * Curated standalone Text Overlay templates (inspired by freecut's TEXT_STYLE_PRESETS).
+ * 16 categorized standalone Text Overlay templates (combining freecut MIT
+ * recipes + CapCut-style Social, Lower Third, Speech Bubble, and Neon callouts).
  */
 export const TEXT_OVERLAY_TEMPLATES: TextOverlayTemplate[] = [
   {
@@ -384,9 +413,47 @@ export const TEXT_OVERLAY_TEMPLATES: TextOverlayTemplate[] = [
       fontWeight: 'black',
       textCase: 'upper',
       positionY: 26,
-      animation: 'slide-up',
+      animation: 'none',
+      motion: { inPreset: 'rise-blur', outPreset: 'fade-out', loopPreset: 'none', inDuration: 0.45, outDuration: 0.3, loopSpeed: 1 },
       stroke: { enabled: false, color: '#000000', width: 0 },
       shadow: { enabled: true, color: '#000000', opacity: 80, blur: 18, distance: 8, angle: 90 },
+    }),
+  },
+  {
+    id: 'chapter-card',
+    name: 'Chapter Card',
+    category: 'Title',
+    sampleText: 'PART 01 • THE HOOK',
+    style: createBaseTextStyle({
+      fontFamily: `'Playfair Display', Georgia, serif`,
+      fontSize: 96,
+      fontWeight: 'bold',
+      italic: true,
+      textCase: 'none',
+      color: '#FAF7F0',
+      positionY: 50,
+      animation: 'none',
+      motion: { inPreset: 'fade-in', outPreset: 'fade-out', loopPreset: 'none', inDuration: 0.5, outDuration: 0.4, loopSpeed: 1 },
+      bubble: { id: 'quote-bracket', fillColor: '#090A0F', strokeColor: '#C6FF34', strokeWidth: 5, opacity: 78, padX: 34, padY: 20, flipX: false },
+      stroke: { enabled: false, color: '#000000', width: 0 },
+    }),
+  },
+  {
+    id: 'hype-slam',
+    name: 'Hype Slam',
+    category: 'Title',
+    sampleText: 'WAIT FOR IT',
+    style: createBaseTextStyle({
+      fontFamily: `'Anton', Impact, sans-serif`,
+      fontSize: 136,
+      fontWeight: 'normal',
+      textCase: 'upper',
+      color: '#FFFFFF',
+      positionY: 32,
+      animation: 'none',
+      motion: { inPreset: 'zoom-in', outPreset: 'pop-out', loopPreset: 'none', inDuration: 0.3, outDuration: 0.25, loopSpeed: 1 },
+      stroke: { enabled: true, color: '#000000', width: 12 },
+      shadow: { enabled: true, color: '#7F3AED', opacity: 95, blur: 0, distance: 8, angle: 120 },
     }),
   },
   {
@@ -402,7 +469,8 @@ export const TEXT_OVERLAY_TEMPLATES: TextOverlayTemplate[] = [
       textAlign: 'left',
       positionX: 34,
       positionY: 84,
-      animation: 'slide-up',
+      animation: 'none',
+      motion: { inPreset: 'slide-in-left', outPreset: 'slide-out-left', loopPreset: 'none', inDuration: 0.4, outDuration: 0.3, loopSpeed: 1 },
       stroke: { enabled: false, color: '#000000', width: 0 },
       shadow: { enabled: false, color: '#000000', opacity: 0, blur: 0, distance: 0, angle: 90 },
       background: {
@@ -413,6 +481,88 @@ export const TEXT_OVERLAY_TEMPLATES: TextOverlayTemplate[] = [
         radius: 10,
         padX: 22,
         padY: 12,
+        offsetX: 0,
+        offsetY: 0,
+      },
+    }),
+  },
+  {
+    id: 'podcast-nameplate',
+    name: 'Podcast Guest',
+    category: 'Lower Third',
+    sampleText: '@CREATOR • HOST',
+    style: createBaseTextStyle({
+      fontFamily: `'Space Grotesk', system-ui, sans-serif`,
+      fontSize: 68,
+      fontWeight: 'bold',
+      textCase: 'upper',
+      letterSpacing: 2,
+      color: '#090A0F',
+      positionX: 30,
+      positionY: 85,
+      animation: 'none',
+      motion: { inPreset: 'slide-in-up', outPreset: 'slide-out-down', loopPreset: 'none', inDuration: 0.35, outDuration: 0.28, loopSpeed: 1 },
+      bubble: { id: 'tape-strip', fillColor: '#C6FF34', strokeColor: '#090A0F', strokeWidth: 3, opacity: 98, padX: 26, padY: 12, flipX: false },
+      stroke: { enabled: false, color: '#000000', width: 0 },
+      shadow: { enabled: false, color: '#000000', opacity: 0, blur: 0, distance: 0, angle: 90 },
+    }),
+  },
+  {
+    id: 'subscribe-cta',
+    name: 'Subscribe Pill',
+    category: 'Social',
+    sampleText: 'SUBSCRIBE 🔔',
+    style: createBaseTextStyle({
+      fontFamily: `'Montserrat', 'Inter', sans-serif`,
+      fontSize: 78,
+      fontWeight: 'black',
+      textCase: 'upper',
+      letterSpacing: 1.5,
+      color: '#FFFFFF',
+      positionX: 50,
+      positionY: 84,
+      animation: 'none',
+      motion: { inPreset: 'elastic-in', outPreset: 'pop-out', loopPreset: 'pulse', inDuration: 0.45, outDuration: 0.25, loopSpeed: 1.1 },
+      stroke: { enabled: false, color: '#000000', width: 0 },
+      shadow: { enabled: true, color: '#000000', opacity: 70, blur: 14, distance: 6, angle: 90 },
+      background: {
+        enabled: true,
+        mode: 'pill',
+        color: '#EF4444',
+        opacity: 100,
+        radius: 30,
+        padX: 26,
+        padY: 12,
+        offsetX: 0,
+        offsetY: 0,
+      },
+    }),
+  },
+  {
+    id: 'vlog-timestamp',
+    name: 'Vlog Stamp',
+    category: 'Social',
+    sampleText: 'DAY 04 • TOKYO',
+    style: createBaseTextStyle({
+      fontFamily: `'JetBrains Mono', monospace`,
+      fontSize: 64,
+      fontWeight: 'bold',
+      textCase: 'upper',
+      letterSpacing: 3,
+      color: '#FFFFFF',
+      positionX: 24,
+      positionY: 14,
+      animation: 'typewriter',
+      motion: { inPreset: 'fade-in', outPreset: 'fade-out', loopPreset: 'none', inDuration: 0.3, outDuration: 0.25, loopSpeed: 1 },
+      stroke: { enabled: false, color: '#000000', width: 0 },
+      background: {
+        enabled: true,
+        mode: 'box',
+        color: '#090A0F',
+        opacity: 80,
+        radius: 4,
+        padX: 16,
+        padY: 8,
         offsetX: 0,
         offsetY: 0,
       },
@@ -432,7 +582,8 @@ export const TEXT_OVERLAY_TEMPLATES: TextOverlayTemplate[] = [
       color: '#000000',
       positionX: 24,
       positionY: 16,
-      animation: 'pop',
+      animation: 'none',
+      motion: { inPreset: 'pop-in', outPreset: 'pop-out', loopPreset: 'none', inDuration: 0.35, outDuration: 0.25, loopSpeed: 1 },
       stroke: { enabled: false, color: '#000000', width: 0 },
       shadow: { enabled: false, color: '#000000', opacity: 0, blur: 0, distance: 0, angle: 90 },
       background: {
@@ -449,6 +600,108 @@ export const TEXT_OVERLAY_TEMPLATES: TextOverlayTemplate[] = [
     }),
   },
   {
+    id: 'ribbon-badge',
+    name: 'Ribbon Banner',
+    category: 'Badge',
+    sampleText: 'NEW UPDATE',
+    style: createBaseTextStyle({
+      fontFamily: `'Montserrat', 'Inter', sans-serif`,
+      fontSize: 82,
+      fontWeight: 'black',
+      textCase: 'upper',
+      letterSpacing: 2,
+      color: '#FFFFFF',
+      positionY: 20,
+      animation: 'none',
+      motion: { inPreset: 'drop-in', outPreset: 'slide-out-up', loopPreset: 'none', inDuration: 0.45, outDuration: 0.3, loopSpeed: 1 },
+      bubble: { id: 'ribbon-banner', fillColor: '#7F3AED', strokeColor: '#FFFFFF', strokeWidth: 3, opacity: 98, padX: 38, padY: 14, flipX: false },
+      stroke: { enabled: false, color: '#000000', width: 0 },
+    }),
+  },
+  {
+    id: 'comic-speech-tpl',
+    name: 'Comic React',
+    category: 'Bubble',
+    sampleText: 'WAIT WHAT?!',
+    style: createBaseTextStyle({
+      fontFamily: `'Bangers', 'Montserrat', sans-serif`,
+      fontSize: 96,
+      fontWeight: 'normal',
+      textCase: 'upper',
+      letterSpacing: 2,
+      color: '#090A0F',
+      positionX: 62,
+      positionY: 26,
+      animation: 'none',
+      motion: { inPreset: 'pop-in', outPreset: 'pop-out', loopPreset: 'wobble', inDuration: 0.32, outDuration: 0.25, loopSpeed: 0.9 },
+      bubble: { id: 'classic-speech', fillColor: '#FFFFFF', strokeColor: '#090A0F', strokeWidth: 5, opacity: 98, padX: 32, padY: 18, flipX: false },
+      stroke: { enabled: false, color: '#000000', width: 0 },
+      shadow: { enabled: false, color: '#000000', opacity: 0, blur: 0, distance: 0, angle: 90 },
+    }),
+  },
+  {
+    id: 'shout-burst-tpl',
+    name: 'Manga Boom',
+    category: 'Bubble',
+    sampleText: 'NO WAY!',
+    style: createBaseTextStyle({
+      fontFamily: `'Bangers', 'Montserrat', sans-serif`,
+      fontSize: 102,
+      fontWeight: 'normal',
+      textCase: 'upper',
+      letterSpacing: 2,
+      color: '#090A0F',
+      positionX: 50,
+      positionY: 28,
+      animation: 'none',
+      motion: { inPreset: 'elastic-in', outPreset: 'zoom-out', loopPreset: 'shake', inDuration: 0.35, outDuration: 0.22, loopSpeed: 0.9 },
+      bubble: { id: 'shout-burst', fillColor: '#FACC15', strokeColor: '#090A0F', strokeWidth: 5, opacity: 100, padX: 38, padY: 24, flipX: false },
+      stroke: { enabled: false, color: '#000000', width: 0 },
+      shadow: { enabled: false, color: '#000000', opacity: 0, blur: 0, distance: 0, angle: 90 },
+    }),
+  },
+  {
+    id: 'chat-reply-tpl',
+    name: 'Chat Reply',
+    category: 'Bubble',
+    sampleText: 'link in bio 👇',
+    style: createBaseTextStyle({
+      fontFamily: `'Inter', system-ui, sans-serif`,
+      fontSize: 74,
+      fontWeight: 'bold',
+      textCase: 'none',
+      color: '#FFFFFF',
+      positionX: 34,
+      positionY: 72,
+      animation: 'none',
+      motion: { inPreset: 'slide-in-up', outPreset: 'fade-out', loopPreset: 'float-drift', inDuration: 0.35, outDuration: 0.25, loopSpeed: 0.8 },
+      bubble: { id: 'chat-pill', fillColor: '#2563EB', strokeColor: '#93C5FD', strokeWidth: 2, opacity: 98, padX: 28, padY: 16, flipX: false },
+      stroke: { enabled: false, color: '#000000', width: 0 },
+      shadow: { enabled: false, color: '#000000', opacity: 0, blur: 0, distance: 0, angle: 90 },
+    }),
+  },
+  {
+    id: 'sticky-reminder',
+    name: 'Sticky Note',
+    category: 'Bubble',
+    sampleText: 'DON\'T FORGET!',
+    style: createBaseTextStyle({
+      fontFamily: `'Poppins', 'Inter', sans-serif`,
+      fontSize: 78,
+      fontWeight: 'black',
+      textCase: 'upper',
+      color: '#18181B',
+      rotation: -4,
+      positionX: 72,
+      positionY: 26,
+      animation: 'none',
+      motion: { inPreset: 'spin-in', outPreset: 'fade-out', loopPreset: 'none', inDuration: 0.42, outDuration: 0.28, loopSpeed: 1 },
+      bubble: { id: 'sticky-note', fillColor: '#FDE047', strokeColor: '#CA8A04', strokeWidth: 3, opacity: 98, padX: 28, padY: 20, flipX: false },
+      stroke: { enabled: false, color: '#000000', width: 0 },
+      shadow: { enabled: false, color: '#000000', opacity: 0, blur: 0, distance: 0, angle: 90 },
+    }),
+  },
+  {
     id: 'neon-callout',
     name: 'Neon Cyber',
     category: 'Neon',
@@ -461,25 +714,29 @@ export const TEXT_OVERLAY_TEMPLATES: TextOverlayTemplate[] = [
       color: '#22D3EE',
       positionY: 22,
       animation: 'glow-pulse',
+      motion: { inPreset: 'fade-in', outPreset: 'fade-out', loopPreset: 'none', inDuration: 0.35, outDuration: 0.25, loopSpeed: 1 },
       stroke: { enabled: true, color: '#05070F', width: 6 },
       glow: { enabled: true, color: '#22D3EE', intensity: 90, range: 30 },
     }),
   },
   {
-    id: 'poster-hook',
-    name: 'Hook Banner',
-    category: 'Callout',
-    sampleText: '3 SECRETS',
+    id: 'cyber-hud-alert',
+    name: 'Cyber HUD',
+    category: 'Neon',
+    sampleText: 'SYSTEM ONLINE',
     style: createBaseTextStyle({
-      fontFamily: `'Anton', Impact, sans-serif`,
-      fontSize: 132,
-      fontWeight: 'normal',
+      fontFamily: `'JetBrains Mono', monospace`,
+      fontSize: 76,
+      fontWeight: 'bold',
       textCase: 'upper',
-      color: '#FEF3C7',
-      positionY: 24,
-      animation: 'zoom',
-      stroke: { enabled: true, color: '#7F1D1D', width: 10 },
-      shadow: { enabled: true, color: '#000000', opacity: 90, blur: 12, distance: 8, angle: 90 },
+      letterSpacing: 2,
+      color: '#E0F2FE',
+      positionY: 20,
+      animation: 'none',
+      motion: { inPreset: 'flip-in', outPreset: 'fade-out', loopPreset: 'none', inDuration: 0.4, outDuration: 0.25, loopSpeed: 1 },
+      bubble: { id: 'cyber-hud', fillColor: '#090D18', strokeColor: '#22D3EE', strokeWidth: 4, opacity: 92, padX: 32, padY: 16, flipX: false },
+      stroke: { enabled: false, color: '#000000', width: 0 },
+      glow: { enabled: true, color: '#22D3EE', intensity: 55, range: 16 },
     }),
   },
   {
@@ -496,6 +753,7 @@ export const TEXT_OVERLAY_TEMPLATES: TextOverlayTemplate[] = [
       color: '#FACC15',
       positionY: 24,
       animation: 'bounce',
+      motion: { inPreset: 'bounce-in', outPreset: 'fade-out', loopPreset: 'none', inDuration: 0.42, outDuration: 0.25, loopSpeed: 1 },
       stroke: { enabled: true, color: '#000000', width: 9 },
       curve: { enabled: true, strength: 35 },
     }),
