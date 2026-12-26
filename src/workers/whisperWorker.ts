@@ -1,5 +1,4 @@
 import { env, pipeline } from '@huggingface/transformers'
-import { enhanceSpeechForAsr } from '../engine/speechEnhancer'
 import {
   collapseRepetitionLoops,
   detectHallucinationLoop,
@@ -297,18 +296,7 @@ self.addEventListener('message', async (event: MessageEvent<TranscribeRequest>) 
     const transcriber = await getPipeline(msg.modelId, targetDevice)
     const sampleRate = 16000
     const totalDuration = msg.audio.length / sampleRate
-
-    self.postMessage({
-      type: 'progress',
-      status: 'transcribing',
-      percent: 13,
-      device: targetDevice,
-      message: 'Enhancing speech clarity for Whisper...',
-    })
-
-    const enhanced = enhanceSpeechForAsr(msg.audio, sampleRate)
-    const asrAudio = enhanced.pcm
-    const spans = extractAdaptiveSpeechSpans(asrAudio, sampleRate)
+    const spans = extractAdaptiveSpeechSpans(msg.audio, sampleRate)
     const isEnglishOnly = msg.modelId.includes('.en')
 
     const baseOptions: Record<string, unknown> = {}
@@ -332,7 +320,7 @@ self.addEventListener('message', async (event: MessageEvent<TranscribeRequest>) 
 
       const spanWords = await transcribeSpanSafely(
         transcriber,
-        asrAudio,
+        msg.audio,
         span,
         sampleRate,
         targetDevice,
