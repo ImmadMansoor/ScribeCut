@@ -251,10 +251,20 @@ export function renderCompositeFrame(
 
   if (!captions.enabled) return
 
-  // Find active caption group at current sourceTime
-  const activeGroup = captionGroups.find(
-    (g) => sourceTime >= g.start - 0.04 && sourceTime <= g.end + 0.14
-  )
+  // Find active caption group at current sourceTime without overlapping into the next group
+  let activeGroup: CaptionGroup | undefined
+  for (let i = 0; i < captionGroups.length; i++) {
+    const g = captionGroups[i]
+    const next = captionGroups[i + 1]
+    const effectiveStart = g.start - 0.03
+    const effectiveEnd = next
+      ? Math.min(g.end + 0.14, next.start - 0.01)
+      : g.end + 0.14
+    if (sourceTime >= effectiveStart && sourceTime <= effectiveEnd) {
+      activeGroup = g
+      break
+    }
+  }
   if (!activeGroup) return
 
   drawCaptionGroup(ctx, activeGroup, sourceTime, captions)
@@ -326,12 +336,22 @@ function drawCaptionGroup(
     settings.uppercase ? w.text.toUpperCase() : w.text
   )
 
-  ctx.font = `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}`
-  const spaceW = Math.max(ctx.measureText(' ').width * 1.5, fontSize * 0.36)
+  const maxLineW = cw * 0.84
+  let effectiveFontSize = fontSize
+  ctx.font = `${fontStyle} ${fontWeight} ${effectiveFontSize}px ${fontFamily}`
+  const widestWord = Math.max(
+    1,
+    ...labels.map((label) => ctx.measureText(label).width * 1.06)
+  )
+  if (widestWord > maxLineW) {
+    effectiveFontSize = Math.max(14, effectiveFontSize * (maxLineW / widestWord))
+    ctx.font = `${fontStyle} ${fontWeight} ${effectiveFontSize}px ${fontFamily}`
+  }
+
+  const spaceW = Math.max(ctx.measureText(' ').width * 1.5, effectiveFontSize * 0.36)
   const wordWidths = labels.map((label) => ctx.measureText(label).width * 1.06)
 
   // Wrap into 1 or 2 lines if total width exceeds 84% of canvas
-  const maxLineW = cw * 0.84
   const lines: number[][] = [[]]
   let currentLineW = 0
 
@@ -346,7 +366,7 @@ function drawCaptionGroup(
     }
   }
 
-  const lineHeight = fontSize * 1.28
+  const lineHeight = effectiveFontSize * 1.28
   const totalBlockH = lines.length * lineHeight
   const centerY = (settings.positionY / 100) * ch
   const startY = centerY - totalBlockH / 2 + lineHeight / 2
@@ -354,7 +374,7 @@ function drawCaptionGroup(
   // Draw optional emoji above block
   if (matchedEmoji) {
     ctx.save()
-    ctx.font = `${Math.round(fontSize * 1.05)}px 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif`
+    ctx.font = `${Math.round(effectiveFontSize * 1.05)}px 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif`
     ctx.shadowColor = 'rgba(0,0,0,0.55)'
     ctx.shadowBlur = 12
     ctx.fillText(matchedEmoji, cw / 2, startY - lineHeight * 0.95)
@@ -368,17 +388,17 @@ function drawCaptionGroup(
         lineIndices.reduce((acc, idx) => acc + wordWidths[idx], 0) +
         Math.max(0, lineIndices.length - 1) * spaceW
       const y = startY + lineIdx * lineHeight
-      const padX = fontSize * 0.55
-      const padY = fontSize * 0.34
+      const padX = effectiveFontSize * 0.55
+      const padY = effectiveFontSize * 0.34
       ctx.save()
       ctx.fillStyle = 'rgba(10, 12, 18, 0.78)'
       roundRect(
         ctx,
         cw / 2 - lineW / 2 - padX,
-        y - fontSize / 2 - padY / 2,
+        y - effectiveFontSize / 2 - padY / 2,
         lineW + padX * 2,
-        fontSize + padY,
-        fontSize * 0.35
+        effectiveFontSize + padY,
+        effectiveFontSize * 0.35
       )
       ctx.fill()
       ctx.restore()
@@ -410,15 +430,15 @@ function drawCaptionGroup(
       ctx.save()
       ctx.translate(wordCenterX, y)
       ctx.scale(popScale, popScale)
-      ctx.font = `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}`
+      ctx.font = `${fontStyle} ${fontWeight} ${effectiveFontSize}px ${fontFamily}`
 
       if (settings.preset === 'submagic' && isActive) {
-        const px = fontSize * 0.24
-        const py = fontSize * 0.18
+        const px = effectiveFontSize * 0.24
+        const py = effectiveFontSize * 0.18
         ctx.fillStyle = settings.activeColor
         ctx.shadowColor = settings.activeColor
         ctx.shadowBlur = 18
-        roundRect(ctx, -w / 2 - px, -fontSize / 2 - py / 2, w + px * 2, fontSize + py, fontSize * 0.24)
+        roundRect(ctx, -w / 2 - px, -effectiveFontSize / 2 - py / 2, w + px * 2, effectiveFontSize + py, effectiveFontSize * 0.24)
         ctx.fill()
         ctx.shadowBlur = 0
         ctx.fillStyle = '#090a0f'
@@ -427,7 +447,7 @@ function drawCaptionGroup(
         ctx.shadowColor = isActive ? settings.activeColor : 'rgba(0,0,0,0.85)'
         ctx.shadowBlur = isActive ? 24 : 10
         ctx.lineJoin = 'round'
-        ctx.lineWidth = Math.max(3, fontSize * 0.12)
+        ctx.lineWidth = Math.max(3, effectiveFontSize * 0.12)
         ctx.strokeStyle = 'rgba(5, 7, 15, 0.92)'
         ctx.strokeText(label, 0, 0)
         ctx.fillStyle = isActive ? settings.activeColor : '#ffffff'
@@ -447,8 +467,8 @@ function drawCaptionGroup(
         ctx.miterLimit = 2
         ctx.shadowColor = 'rgba(0,0,0,0.88)'
         ctx.shadowBlur = 10
-        ctx.shadowOffsetY = fontSize * 0.08
-        ctx.lineWidth = Math.max(5, fontSize * (settings.preset === 'mrbeast' ? 0.2 : 0.18))
+        ctx.shadowOffsetY = effectiveFontSize * 0.08
+        ctx.lineWidth = Math.max(5, effectiveFontSize * (settings.preset === 'mrbeast' ? 0.2 : 0.18))
         ctx.strokeStyle = '#000000'
         ctx.strokeText(label, 0, 0)
         ctx.shadowBlur = 0

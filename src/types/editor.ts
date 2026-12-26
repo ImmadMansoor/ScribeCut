@@ -81,8 +81,11 @@ export interface SilenceSettings {
 }
 
 export type WhisperModelId =
-  | 'onnx-community/whisper-tiny.en_timestamped'
+  | 'onnx-community/whisper-base.en_timestamped'
+  | 'onnx-community/whisper-small.en_timestamped'
   | 'onnx-community/whisper-base_timestamped'
+  | 'onnx-community/whisper-small_timestamped'
+  | 'onnx-community/whisper-tiny.en_timestamped'
 
 export type ComputeDevice = 'auto' | 'webgpu' | 'wasm'
 

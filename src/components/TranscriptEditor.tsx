@@ -208,11 +208,20 @@ export function TranscriptEditor({
             onChange={(e) => onModelChange(e.target.value as WhisperModelId)}
             className="bg-black border border-[#2A2A34] px-2 py-1.5 font-mono-tech text-[10px] text-white focus:outline-none focus:border-[#C6FF34]"
           >
-            <option value="onnx-community/whisper-tiny.en_timestamped">
-              WHISPER-TINY.EN (~40MB)
+            <option value="onnx-community/whisper-base.en_timestamped">
+              WHISPER-BASE.EN (BALANCED • 73MB)
+            </option>
+            <option value="onnx-community/whisper-small.en_timestamped">
+              WHISPER-SMALL.EN (STUDIO • 238MB)
             </option>
             <option value="onnx-community/whisper-base_timestamped">
-              WHISPER-BASE 99 LANGS (~75MB)
+              WHISPER-BASE (99 LANGS • 73MB)
+            </option>
+            <option value="onnx-community/whisper-small_timestamped">
+              WHISPER-SMALL (99 LANGS • 238MB)
+            </option>
+            <option value="onnx-community/whisper-tiny.en_timestamped">
+              WHISPER-TINY.EN (FAST • 39MB)
             </option>
           </select>
 

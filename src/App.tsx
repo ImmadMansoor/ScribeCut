@@ -73,7 +73,7 @@ export default function App() {
   const [silence, setSilence] = useState<SilenceSettings>(DEFAULT_SILENCE)
 
   const [modelId, setModelId] = useState<WhisperModelId>(
-    'onnx-community/whisper-tiny.en_timestamped'
+    'onnx-community/whisper-base.en_timestamped'
   )
   const [computeDevice, setComputeDevice] = useState<ComputeDevice>('wasm')
   const [transcription, setTranscription] = useState<TranscriptionProgress>({
