@@ -74,8 +74,8 @@ Open `http://localhost:5173` in Chrome, Edge, or Brave, drop in any `.mp4`, `.mo
 
 ## Contributors
 
-- [Muhammad Immad Mansoor (@ImmadMansoor)](https://github.com/ImmadMansoor)
-- [Mtayyab666 (@Mtayyab666)](https://github.com/Mtayyab666)
+- [Muhammad Immad Mansoor (@ImmadMansoor)](https://github.com/ImmadMansoor) — Creator
+- [Mtayyab666 (@Mtayyab666)](https://github.com/Mtayyab666) — Creator (second account)
 
 ## Contributing
 
