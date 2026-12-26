@@ -18,6 +18,7 @@ const NON_SPEECH_ARTIFACT_RE =
   /^(\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪+|🎵+|music|applause|laughter|silence|blank_audio)$/i
 
 const TRAILING_PUNCT_ONLY_RE = /^[.,!?;:…—–\-)\]"'”’]+$/
+const CURRENCY_PREFIX_ONLY_RE = /^[$€£¥₹#]+$/
 const CONTRACTION_SUFFIX_RE = /^('s|'t|'m|'re|'ve|'ll|'d|n't|’s|’t|’m|’re|’ve|’ll|’d|n’t)[.,!?;:]*$/i
 
 /**
@@ -218,6 +219,7 @@ function isArtifactToken(text: string): boolean {
   const trimmed = text.trim()
   if (!trimmed) return true
   if (NON_SPEECH_ARTIFACT_RE.test(trimmed)) return true
+  if (CURRENCY_PREFIX_ONLY_RE.test(trimmed)) return false
   // Pure symbol noise like "..." or "---" or "♪"
   if (!/[a-zA-Z0-9\u00C0-\u024F\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF]/.test(trimmed)) {
     return !TRAILING_PUNCT_ONLY_RE.test(trimmed)
@@ -297,13 +299,21 @@ export function extractTimedWordsFromChunks(
     const hasLeadingSpace = /^\s/.test(rawText)
     const prev = words[words.length - 1]
 
-    // Attach orphan trailing punctuation or split BPE contractions/suffixes onto previous word
+    // Attach orphan trailing punctuation, split BPE numbers (",000", ".5", ":30", "%"),
+    // split currency prefixes ("$" + "4,000"), and split contractions/suffixes onto previous word
+    const isSplitNumberContinuation =
+      prev !== undefined &&
+      /\d$/.test(prev.text) &&
+      /^([.,:]\d+|%)[.,!?;:]*$/.test(trimmed)
+
     if (
       isWordLevel &&
       prev &&
       (TRAILING_PUNCT_ONLY_RE.test(trimmed) ||
         CONTRACTION_SUFFIX_RE.test(trimmed) ||
-        (!hasLeadingSpace && /^[a-z0-9'’\-]/i.test(trimmed) && absStart - prev.end < 0.22))
+        CURRENCY_PREFIX_ONLY_RE.test(prev.text) ||
+        isSplitNumberContinuation ||
+        (!hasLeadingSpace && absStart - prev.end < 0.6))
     ) {
       prev.text = `${prev.text}${trimmed}`
       prev.end = Math.max(prev.end, absEnd)

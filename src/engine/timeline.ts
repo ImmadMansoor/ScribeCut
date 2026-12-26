@@ -5,7 +5,7 @@ import type {
   TranscriptToken,
 } from '../types/editor'
 
-const SINGLE_FILLERS = new Set([
+const STRICT_VOCAL_FILLERS = new Set([
   'um',
   'uh',
   'uhh',
@@ -18,10 +18,56 @@ const SINGLE_FILLERS = new Set([
   'hm',
   'ah',
   'ahh',
-  'like',
+])
+
+const CONTEXTUAL_FILLERS = new Set([
   'basically',
   'actually',
   'literally',
+])
+
+const LIKE_PRECEDING_GRAMMAR = new Set([
+  'seems',
+  'seem',
+  'seemed',
+  'looks',
+  'look',
+  'looked',
+  'feels',
+  'feel',
+  'felt',
+  'sounds',
+  'sound',
+  'sounded',
+  'more',
+  'just',
+  'would',
+  'id',
+  "i'd",
+  'i',
+  'you',
+  'we',
+  'they',
+  'dont',
+  "don't",
+  'didnt',
+  "didn't",
+  'really',
+  'be',
+  'was',
+  'were',
+  'is',
+  'are',
+  'something',
+  'anything',
+  'nothing',
+  'things',
+  'stuff',
+  'of',
+  'acted',
+  'acting',
+  'acts',
+  'treated',
 ])
 
 const TWO_WORD_FILLERS = new Set([
@@ -40,7 +86,7 @@ export function cleanWord(raw: string): string {
 
 export function isSingleFillerWord(raw: string): boolean {
   const w = cleanWord(raw)
-  return SINGLE_FILLERS.has(w)
+  return STRICT_VOCAL_FILLERS.has(w) || CONTEXTUAL_FILLERS.has(w)
 }
 
 export interface RawWordChunk {
@@ -75,12 +121,28 @@ export function buildTranscriptTokens(
     })
     .filter((w) => w.text.length > 0)
 
-  // Flag two-word fillers like "you know", "i mean"
-  for (let i = 0; i < words.length - 1; i++) {
-    const pair = `${cleanWord(words[i].text)} ${cleanWord(words[i + 1].text)}`
-    if (TWO_WORD_FILLERS.has(pair)) {
-      words[i].isFiller = true
-      words[i + 1].isFiller = true
+  // Flag two-word fillers ("you know", "i mean") and standalone filler "like"
+  // without breaking real phrases ("seems like", "more like", "would like", "I like")
+  for (let i = 0; i < words.length; i++) {
+    const currClean = cleanWord(words[i].text)
+    if (currClean === 'like') {
+      const prevRaw = i > 0 ? words[i - 1].text : ''
+      const prevClean = cleanWord(prevRaw)
+      const isGrammaticalLike =
+        prevClean.length > 0 &&
+        !/[,.!?]$/.test(prevRaw) &&
+        LIKE_PRECEDING_GRAMMAR.has(prevClean)
+      if (!isGrammaticalLike && (/[,]$/.test(words[i].text) || /[,]$/.test(prevRaw))) {
+        words[i].isFiller = true
+      }
+    }
+
+    if (i < words.length - 1) {
+      const pair = `${currClean} ${cleanWord(words[i + 1].text)}`
+      if (TWO_WORD_FILLERS.has(pair)) {
+        words[i].isFiller = true
+        words[i + 1].isFiller = true
+      }
     }
   }
 
