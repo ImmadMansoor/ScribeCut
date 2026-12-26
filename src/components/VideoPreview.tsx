@@ -82,6 +82,18 @@ export function VideoPreview({
   const playingAssetIdRef = useRef<string | null>(null)
   const lastWallClockRef = useRef<number>(0)
   const hoverStartMsRef = useRef<number | null>(null)
+  const lastHandledSeekNonceRef = useRef<number | null>(null)
+  const lastReportedTimeRef = useRef<number>(-1)
+  const onTimeUpdateRef = useRef(onTimeUpdate)
+  const onPlayingChangeRef = useRef(onPlayingChange)
+
+  useEffect(() => {
+    onTimeUpdateRef.current = onTimeUpdate
+  }, [onTimeUpdate])
+
+  useEffect(() => {
+    onPlayingChangeRef.current = onPlayingChange
+  }, [onPlayingChange])
 
   useEffect(() => {
     hoverStartMsRef.current = hoverPreviewStyle ? performance.now() : null
@@ -123,15 +135,23 @@ export function VideoPreview({
     return map
   }, [uniqueVideoAssets, captions.wordsPerLine])
 
+  const primaryAssetDims = useMemo(() => {
+    const first = uniqueVideoAssets[0]
+    if (first?.width && first?.height) {
+      return { width: first.width, height: first.height }
+    }
+    return videoMeta
+  }, [uniqueVideoAssets, videoMeta])
+
   const previewDims = useMemo(
     () =>
       getOutputDimensions(
-        videoMeta.width,
-        videoMeta.height,
+        primaryAssetDims.width,
+        primaryAssetDims.height,
         framing.aspectRatio,
         720
       ),
-    [videoMeta.width, videoMeta.height, framing.aspectRatio]
+    [primaryAssetDims.width, primaryAssetDims.height, framing.aspectRatio]
   )
 
   const stopAllAudioTrackNodes = useCallback(() => {
@@ -293,12 +313,15 @@ export function VideoPreview({
     }
   }, [muted, isPlaying, startAudioTrackNodesFrom])
 
-  // Handle explicit seek requests
+  // Handle explicit seek requests — run strictly ONCE per unique seekRequest.nonce
   useEffect(() => {
     if (!seekRequest) return
+    if (lastHandledSeekNonceRef.current === seekRequest.nonce) return
+    lastHandledSeekNonceRef.current = seekRequest.nonce
+
     const clamped = Math.max(0, Math.min(totalDuration, seekRequest.editedTime))
     editedTimeRef.current = clamped
-    setEditedTime(clamped)
+    lastReportedTimeRef.current = -1
 
     const pos = editedToProjectPosition(clamped, segments)
     if (pos.assetId) {
@@ -313,8 +336,8 @@ export function VideoPreview({
     if (isPlaying) {
       startAudioTrackNodesFrom(clamped)
     }
-    onTimeUpdate(clamped, pos.sourceTime, pos.assetId, pos.clipId)
-  }, [seekRequest, totalDuration, segments, isPlaying, startAudioTrackNodesFrom, onTimeUpdate])
+    onTimeUpdateRef.current(clamped, pos.sourceTime, pos.assetId, pos.clipId)
+  }, [seekRequest, totalDuration, segments, isPlaying, startAudioTrackNodesFrom])
 
   // Handle play / pause transitions
   useEffect(() => {
@@ -325,13 +348,13 @@ export function VideoPreview({
     }
 
     if (totalDuration <= 0.05) {
-      onPlayingChange(false)
+      onPlayingChangeRef.current(false)
       return
     }
 
     if (editedTimeRef.current >= totalDuration - 0.05) {
       editedTimeRef.current = 0
-      setEditedTime(0)
+      lastReportedTimeRef.current = -1
     }
 
     lastWallClockRef.current = performance.now()
@@ -343,7 +366,9 @@ export function VideoPreview({
       if (v) {
         v.muted = muted || pos.segment.muted
         v.volume = Math.max(0, Math.min(1, pos.segment.volume))
-        v.currentTime = pos.sourceTime
+        if (Math.abs(v.currentTime - pos.sourceTime) > 0.08) {
+          v.currentTime = pos.sourceTime
+        }
         playingAssetIdRef.current = pos.assetId
         v.play().catch(() => {})
       }
@@ -356,7 +381,6 @@ export function VideoPreview({
     pauseAllVideos,
     stopAllAudioTrackNodes,
     startAudioTrackNodesFrom,
-    onPlayingChange,
   ])
 
   // Main render & timeline playback loop
@@ -375,12 +399,16 @@ export function VideoPreview({
           const nextEd = editedTimeRef.current + dt
           if (nextEd >= totalDuration) {
             editedTimeRef.current = totalDuration
+            lastReportedTimeRef.current = totalDuration
             setEditedTime(totalDuration)
-            onPlayingChange(false)
+            onPlayingChangeRef.current(false)
           } else {
             editedTimeRef.current = nextEd
-            setEditedTime(nextEd)
-            onTimeUpdate(nextEd, 0, null, null)
+            if (Math.abs(nextEd - lastReportedTimeRef.current) >= 0.03) {
+              lastReportedTimeRef.current = nextEd
+              setEditedTime(nextEd)
+              onTimeUpdateRef.current(nextEd, 0, null, null)
+            }
           }
         }
         rafId = requestAnimationFrame(tick)
@@ -443,8 +471,9 @@ export function VideoPreview({
                 pauseAllVideos()
                 stopAllAudioTrackNodes()
                 editedTimeRef.current = totalDuration
+                lastReportedTimeRef.current = totalDuration
                 setEditedTime(totalDuration)
-                onPlayingChange(false)
+                onPlayingChangeRef.current(false)
                 rafId = requestAnimationFrame(tick)
                 return
               }
@@ -467,9 +496,10 @@ export function VideoPreview({
           currentEd += dt
           if (currentEd >= totalDuration) {
             editedTimeRef.current = totalDuration
+            lastReportedTimeRef.current = totalDuration
             setEditedTime(totalDuration)
             stopAllAudioTrackNodes()
-            onPlayingChange(false)
+            onPlayingChangeRef.current(false)
             rafId = requestAnimationFrame(tick)
             return
           }
@@ -509,8 +539,17 @@ export function VideoPreview({
         }
       }
 
-      setEditedTime(currentEd)
-      onTimeUpdate(currentEd, drawPos.sourceTime, drawPos.assetId, drawPos.clipId)
+      // Only push React state updates when time actually changes (avoids 60fps wasted re-renders)
+      if (Math.abs(currentEd - lastReportedTimeRef.current) >= 0.025) {
+        lastReportedTimeRef.current = currentEd
+        setEditedTime(currentEd)
+        onTimeUpdateRef.current(
+          currentEd,
+          drawPos.sourceTime,
+          drawPos.assetId,
+          drawPos.clipId
+        )
+      }
       rafId = requestAnimationFrame(tick)
     }
 
@@ -529,8 +568,6 @@ export function VideoPreview({
     framing,
     pauseAllVideos,
     stopAllAudioTrackNodes,
-    onPlayingChange,
-    onTimeUpdate,
   ])
 
   // Drag-to-position directly on the canvas (single click still toggles Play/Pause)
@@ -608,6 +645,7 @@ export function VideoPreview({
   const jumpBySeconds = (delta: number) => {
     const nextEd = Math.max(0, Math.min(totalDuration, editedTimeRef.current + delta))
     editedTimeRef.current = nextEd
+    lastReportedTimeRef.current = nextEd
     setEditedTime(nextEd)
     const pos = editedToProjectPosition(nextEd, segments)
     if (pos.assetId) {
@@ -649,8 +687,11 @@ export function VideoPreview({
         </div>
       </div>
 
-      {/* Hidden Pooled Video Elements for Seamless Multi-Clip Playback */}
-      <div className="hidden">
+      {/* Offscreen Pooled Video Elements (kept mounted & non-display:none so Chromium decodes 4K smoothly) */}
+      <div
+        aria-hidden="true"
+        className="fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none overflow-hidden"
+      >
         {uniqueVideoAssets.map((asset) => (
           <video
             key={asset.id}
@@ -700,7 +741,7 @@ export function VideoPreview({
           </div>
         ) : (
           <>
-            <div className="relative flex items-center justify-center max-w-full max-h-full">
+            <div className="relative flex items-center justify-center w-full h-full min-h-0 min-w-0">
               <canvas
                 ref={canvasRef}
                 onPointerDown={handleCanvasPointerDown}
@@ -708,7 +749,6 @@ export function VideoPreview({
                 className="max-w-full max-h-full w-auto h-auto border border-[#262630] object-contain cursor-move"
                 style={{
                   aspectRatio: `${previewDims.width} / ${previewDims.height}`,
-                  maxHeight: isFullscreen ? '92vh' : '100%',
                 }}
               />
 
@@ -780,6 +820,7 @@ export function VideoPreview({
           onChange={(e) => {
             const nextEd = Number(e.target.value)
             editedTimeRef.current = nextEd
+            lastReportedTimeRef.current = nextEd
             setEditedTime(nextEd)
             const pos = editedToProjectPosition(nextEd, segments)
             if (pos.assetId) {
