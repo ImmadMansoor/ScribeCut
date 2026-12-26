@@ -20,6 +20,7 @@ import { TranscriptEditor } from './components/TranscriptEditor'
 import { VideoPreview } from './components/VideoPreview'
 import { analyzeMediaAudio, detectSilences } from './engine/audioAnalyzer'
 import { buildCaptionGroups } from './engine/captionRenderer'
+import { createDefaultColorGrade } from './engine/colorGradingEngine'
 import {
   exportCleanTranscript,
   exportEditedMp4,
@@ -28,6 +29,7 @@ import {
   exportFcpxml,
 } from './engine/exporters'
 import { loadCustomFontFile } from './engine/fontManager'
+import { BUILTIN_LUTS, parseLutFile } from './engine/lutParser'
 import { inferMediaKind, probeVideoFile } from './engine/mediaLoader'
 import {
   clipSourceToEditedTime,
@@ -65,10 +67,12 @@ import type {
   AudioClip,
   CanvasInteractionMode,
   CaptionSettings,
+  ClipColorGrade,
   ComputeDevice,
   CustomFontEntry,
   ExportProgress,
   FramingSettings,
+  LutAsset,
   MediaAsset,
   RawWordChunk,
   SavedCaptionPreset,
@@ -187,6 +191,21 @@ export default function App() {
   const [framing, setFraming] = useState<FramingSettings>(DEFAULT_FRAMING)
   const [silence, setSilence] = useState<SilenceSettings>(DEFAULT_SILENCE)
   const [canvasMode, setCanvasMode] = useState<CanvasInteractionMode>('select')
+  const [customLuts, setCustomLuts] = useState<LutAsset[]>([])
+  const [colorCompareMode, setColorCompareMode] = useState<
+    'graded' | 'original' | 'split'
+  >('graded')
+
+  const availableLuts = useMemo(
+    () => [...customLuts, ...BUILTIN_LUTS],
+    [customLuts]
+  )
+
+  const lutsById = useMemo(() => {
+    const map: Record<string, LutAsset> = {}
+    for (const lut of availableLuts) map[lut.id] = lut
+    return map
+  }, [availableLuts])
 
   const [modelId, setModelId] = useState<WhisperModelId>(
     'onnx-community/whisper-base.en_timestamped'
@@ -1295,6 +1314,7 @@ export default function App() {
         segments,
         audioClips,
         textOverlays,
+        lutsById,
         captions,
         framing,
         baseName,
@@ -1305,7 +1325,7 @@ export default function App() {
       setExportProgress({ active: false, stage: '', percent: 0 })
       showToast(err instanceof Error ? err.message : 'MP4 export failed')
     }
-  }, [assetsById, videoClips, segments, audioClips, textOverlays, captions, framing, showToast])
+  }, [assetsById, videoClips, segments, audioClips, textOverlays, lutsById, captions, framing, showToast])
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -1435,6 +1455,50 @@ export default function App() {
       }
     },
     [videoClipRanges]
+  )
+
+  const handleUploadLutFile = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text()
+        const lut = parseLutFile(text, file.name)
+        setCustomLuts((prev) => [lut, ...prev])
+        const targetClip = activeVideoClip ?? videoClipsRef.current[0]
+        if (targetClip) {
+          setVideoClips((prev) =>
+            prev.map((c) =>
+              c.id === targetClip.id
+                ? {
+                    ...c,
+                    colorGrade: {
+                      ...(c.colorGrade ?? createDefaultColorGrade()),
+                      enabled: true,
+                      lutId: lut.id,
+                      lutIntensity: 90,
+                    },
+                  }
+                : c
+            )
+          )
+        }
+        showToast(`Loaded LUT "${lut.name}" (${lut.size}³)`)
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Failed to parse LUT file'
+        )
+      }
+    },
+    [activeVideoClip, showToast]
+  )
+
+  const handleApplyGradeToAllClips = useCallback(
+    (grade: ClipColorGrade) => {
+      setVideoClips((prev) =>
+        prev.map((c) => ({ ...c, colorGrade: structuredClone(grade) }))
+      )
+      showToast('Applied color grade to all clips on Track V1')
+    },
+    [showToast]
   )
 
   const selectedAudioClip =
@@ -1928,6 +1992,8 @@ export default function App() {
               segments={segments}
               audioClips={audioClips}
               textOverlays={textOverlays}
+              lutsById={lutsById}
+              colorCompareMode={colorCompareMode}
               selectedTextOverlayId={selectedTextOverlay?.id ?? null}
               captions={captions}
               hoverPreviewStyle={hoverPreviewStyle}
@@ -1996,6 +2062,8 @@ export default function App() {
               activeClipDuration={activeClipDuration}
               currentEditedTime={currentEditedTime}
               canvasMode={canvasMode}
+              availableLuts={availableLuts}
+              colorCompareMode={colorCompareMode}
               selectedAudioClip={selectedAudioClip}
               selectedTextOverlay={selectedTextOverlay}
               selectedCaptionGroupId={selectedCaptionGroupId}
@@ -2005,6 +2073,9 @@ export default function App() {
               videoClipCount={videoClips.length}
               audioClipCount={audioClips.length}
               onCanvasModeChange={setCanvasMode}
+              onColorCompareModeChange={setColorCompareMode}
+              onApplyGradeToAllClips={handleApplyGradeToAllClips}
+              onUploadLutFile={(file) => void handleUploadLutFile(file)}
               onSeekEdited={(editedTime) =>
                 setSeekRequest({ editedTime, nonce: Date.now() })
               }

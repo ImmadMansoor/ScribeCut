@@ -7,6 +7,7 @@ import {
   Move,
   Pause,
   Play,
+  Scan,
   SkipBack,
   SkipForward,
   Volume2,
@@ -31,12 +32,14 @@ import type {
   CanvasInteractionMode,
   CaptionSettings,
   FramingSettings,
+  LutAsset,
   MediaAsset,
   ProjectSegment,
   TextOverlayClip,
   TextStyleCore,
   VideoClip,
 } from '../types/editor'
+import { CanvasMaskOverlay } from './CanvasMaskOverlay'
 import { CanvasTransformOverlay } from './CanvasTransformOverlay'
 
 interface VideoPreviewProps {
@@ -45,6 +48,8 @@ interface VideoPreviewProps {
   segments: ProjectSegment[]
   audioClips: AudioClip[]
   textOverlays: TextOverlayClip[]
+  lutsById: Record<string, LutAsset>
+  colorCompareMode: 'graded' | 'original' | 'split'
   selectedTextOverlayId: string | null
   captions: CaptionSettings
   hoverPreviewStyle: TextStyleCore | null
@@ -72,6 +77,8 @@ export function VideoPreview({
   segments,
   audioClips,
   textOverlays,
+  lutsById,
+  colorCompareMode,
   selectedTextOverlayId,
   captions,
   hoverPreviewStyle,
@@ -624,7 +631,9 @@ export function VideoPreview({
             hoverElapsed,
             activeClip,
             clipLocalTime,
-            canvasMode === 'crop'
+            canvasMode === 'crop',
+            lutsById,
+            colorCompareMode
           )
         }
       }
@@ -657,6 +666,8 @@ export function VideoPreview({
     hoverPreviewStyle,
     framing,
     canvasMode,
+    lutsById,
+    colorCompareMode,
     videoClipsById,
     videoClipRanges,
     pauseAllVideos,
@@ -763,33 +774,46 @@ export function VideoPreview({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Interactive Canvas Mode Toggle: Select / Transform / Crop */}
+          {/* Interactive Canvas Mode Toggle: Select / Transform / Crop / Mask */}
           <div className="flex items-center border border-[#222229] bg-[#0A0A0D]">
             {(
               [
                 { id: 'select' as const, label: 'Select', icon: MousePointer2 },
                 { id: 'transform' as const, label: 'Transform', icon: Move },
                 { id: 'crop' as const, label: 'Crop', icon: Crop },
+                { id: 'mask' as const, label: 'Mask', icon: Scan },
               ] as const
-            ).map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                disabled={segments.length === 0 && m.id !== 'select'}
-                onClick={() => onCanvasModeChange(m.id)}
-                title={`${m.label} canvas mode`}
-                className={`px-2 py-1 font-mono-tech text-[10px] font-bold uppercase inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-35 ${
-                  canvasMode === m.id
-                    ? m.id === 'crop'
-                      ? 'bg-[#7F3AED] text-white'
-                      : 'bg-[#C6FF34] text-black'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <m.icon className="w-3 h-3" />
-                <span className="hidden xl:inline">{m.label}</span>
-              </button>
-            ))}
+            ).map((m) => {
+              const maskDisabled =
+                m.id === 'mask' &&
+                (!activeClipAtPlayhead?.mask ||
+                  activeClipAtPlayhead.mask.shape === 'none')
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  disabled={
+                    (segments.length === 0 && m.id !== 'select') || maskDisabled
+                  }
+                  onClick={() => onCanvasModeChange(m.id)}
+                  title={
+                    maskDisabled
+                      ? 'Pick a mask shape in Color → Mask first'
+                      : `${m.label} canvas mode`
+                  }
+                  className={`px-2 py-1 font-mono-tech text-[10px] font-bold uppercase inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-35 ${
+                    canvasMode === m.id
+                      ? m.id === 'crop'
+                        ? 'bg-[#7F3AED] text-white'
+                        : 'bg-[#C6FF34] text-black'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <m.icon className="w-3 h-3" />
+                  <span className="hidden xl:inline">{m.label}</span>
+                </button>
+              )
+            })}
           </div>
 
           <div className="flex items-center border border-[#222229] bg-[#0A0A0D]">
@@ -877,18 +901,29 @@ export function VideoPreview({
               />
 
               {/* Interactive Transform & Crop Gizmos */}
-              {canvasMode !== 'select' && activeClipAtPlayhead && (
-                <CanvasTransformOverlay
-                  mode={canvasMode}
+              {(canvasMode === 'transform' || canvasMode === 'crop') &&
+                activeClipAtPlayhead && (
+                  <CanvasTransformOverlay
+                    mode={canvasMode}
+                    canvasRect={canvasRect}
+                    canvasWidth={previewDims.width}
+                    canvasHeight={previewDims.height}
+                    sourceWidth={activeAssetDims.width}
+                    sourceHeight={activeAssetDims.height}
+                    activeClip={activeClipAtPlayhead}
+                    activeSegment={activeDrawPosition.segment}
+                    clipLocalTime={activeClipLocalTime}
+                    framing={framing}
+                    onUpdateVideoClip={onUpdateVideoClip}
+                    onExitMode={() => onCanvasModeChange('select')}
+                  />
+                )}
+
+              {/* Interactive Mask Gizmo */}
+              {canvasMode === 'mask' && activeClipAtPlayhead && (
+                <CanvasMaskOverlay
                   canvasRect={canvasRect}
-                  canvasWidth={previewDims.width}
-                  canvasHeight={previewDims.height}
-                  sourceWidth={activeAssetDims.width}
-                  sourceHeight={activeAssetDims.height}
                   activeClip={activeClipAtPlayhead}
-                  activeSegment={activeDrawPosition.segment}
-                  clipLocalTime={activeClipLocalTime}
-                  framing={framing}
                   onUpdateVideoClip={onUpdateVideoClip}
                   onExitMode={() => onCanvasModeChange('select')}
                 />

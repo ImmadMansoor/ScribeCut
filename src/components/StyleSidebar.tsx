@@ -15,6 +15,7 @@ import {
   Loader2,
   Move,
   Music,
+  Palette,
   RotateCcw,
   Sliders,
   Sparkles,
@@ -31,6 +32,7 @@ import { resolveEffectiveCaptionStyle } from '../engine/captionRenderer'
 import { getBlendModeMeta } from '../engine/blendModes'
 import { getAllFontOptions } from '../engine/fontManager'
 import { BlendModePicker } from './BlendModePicker'
+import { ColorMaskPanel } from './ColorMaskPanel'
 import { FontPickerDropdown } from './FontPickerDropdown'
 import { TransformPanel } from './TransformPanel'
 import {
@@ -52,9 +54,11 @@ import type {
   AudioClip,
   CanvasInteractionMode,
   CaptionSettings,
+  ClipColorGrade,
   CustomFontEntry,
   ExportProgress,
   FramingSettings,
+  LutAsset,
   MediaAsset,
   SavedCaptionPreset,
   SilenceSettings,
@@ -77,6 +81,8 @@ interface StyleSidebarProps {
   activeClipDuration: number
   currentEditedTime: number
   canvasMode: CanvasInteractionMode
+  availableLuts: LutAsset[]
+  colorCompareMode: 'graded' | 'original' | 'split'
   selectedAudioClip: AudioClip | null
   selectedTextOverlay: TextOverlayClip | null
   selectedCaptionGroupId: string | null
@@ -86,6 +92,9 @@ interface StyleSidebarProps {
   videoClipCount: number
   audioClipCount: number
   onCanvasModeChange: (mode: CanvasInteractionMode) => void
+  onColorCompareModeChange: (mode: 'graded' | 'original' | 'split') => void
+  onApplyGradeToAllClips: (grade: ClipColorGrade) => void
+  onUploadLutFile: (file: File) => void
   onSeekEdited: (editedTime: number) => void
   onPushHistory: () => void
   onUpdateVideoClip: (clipId: string, patch: Partial<VideoClip>) => void
@@ -198,6 +207,8 @@ export function StyleSidebar({
   activeClipDuration,
   currentEditedTime,
   canvasMode,
+  availableLuts,
+  colorCompareMode,
   selectedAudioClip,
   selectedTextOverlay,
   selectedCaptionGroupId,
@@ -207,6 +218,9 @@ export function StyleSidebar({
   videoClipCount,
   audioClipCount,
   onCanvasModeChange,
+  onColorCompareModeChange,
+  onApplyGradeToAllClips,
+  onUploadLutFile,
   onSeekEdited,
   onPushHistory,
   onUpdateVideoClip,
@@ -226,7 +240,7 @@ export function StyleSidebar({
   onExportFcpxml,
   onExportTxt,
 }: StyleSidebarProps) {
-  const [tab, setTab] = useState<'captions' | 'transform' | 'cuts' | 'export'>('captions')
+  const [tab, setTab] = useState<'captions' | 'transform' | 'color' | 'cuts' | 'export'>('captions')
   const [animTab, setAnimTab] = useState<'word' | 'in' | 'out' | 'loop'>('word')
   const [presetNameDraft, setPresetNameDraft] = useState('')
   const [showSavePreset, setShowSavePreset] = useState(false)
@@ -394,7 +408,7 @@ export function StyleSidebar({
           </span>
         </div>
 
-        <div className="grid grid-cols-4">
+        <div className="grid grid-cols-5">
           {[
             {
               id: 'captions' as const,
@@ -402,6 +416,7 @@ export function StyleSidebar({
               icon: editingTextOverlay ? Type : Sparkles,
             },
             { id: 'transform' as const, label: 'Motion', icon: Move },
+            { id: 'color' as const, label: 'Color', icon: Palette },
             { id: 'cuts' as const, label: 'Cuts', icon: Sliders },
             { id: 'export' as const, label: 'Export', icon: Download },
           ].map((item) => (
@@ -409,7 +424,7 @@ export function StyleSidebar({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`py-2 px-1.5 font-mono-tech text-[10px] font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1 border-b-2 transition-colors cursor-pointer ${
+              className={`py-2 px-1 font-mono-tech text-[9px] font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1 border-b-2 transition-colors cursor-pointer ${
                 tab === item.id
                   ? 'border-[#C6FF34] text-[#C6FF34] bg-[#0D0D12]'
                   : 'border-transparent text-zinc-400 hover:text-white'
@@ -2145,6 +2160,22 @@ export function StyleSidebar({
             onUpdateVideoClip={onUpdateVideoClip}
             onUpdateTextOverlay={onUpdateTextOverlay}
             onSeekEdited={onSeekEdited}
+            onPushHistory={onPushHistory}
+          />
+        )}
+
+        {tab === 'color' && (
+          <ColorMaskPanel
+            activeVideoClip={activeVideoClip}
+            videoClipCount={videoClipCount}
+            availableLuts={availableLuts}
+            canvasMode={canvasMode}
+            colorCompareMode={colorCompareMode}
+            onColorCompareModeChange={onColorCompareModeChange}
+            onCanvasModeChange={onCanvasModeChange}
+            onUpdateVideoClip={onUpdateVideoClip}
+            onApplyGradeToAllClips={onApplyGradeToAllClips}
+            onUploadLutFile={onUploadLutFile}
             onPushHistory={onPushHistory}
           />
         )}

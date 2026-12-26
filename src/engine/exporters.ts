@@ -12,6 +12,7 @@ import type {
   ExportProgress,
   FramingSettings,
   KeptSegment,
+  LutAsset,
   MediaAsset,
   ProjectSegment,
   TextOverlayClip,
@@ -315,6 +316,7 @@ export async function exportEditedMp4(params: {
   segments: ProjectSegment[]
   audioClips: AudioClip[]
   textOverlays?: TextOverlayClip[]
+  lutsById?: Record<string, LutAsset>
   captions: CaptionSettings
   framing: FramingSettings
   baseName: string
@@ -327,6 +329,7 @@ export async function exportEditedMp4(params: {
     segments,
     audioClips,
     textOverlays = [],
+    lutsById,
     captions,
     framing,
     baseName,
@@ -443,7 +446,9 @@ export async function exportEditedMp4(params: {
           undefined,
           activeClip,
           clipLocalTime,
-          false
+          false,
+          lutsById,
+          'graded'
         )
       }
     } else {

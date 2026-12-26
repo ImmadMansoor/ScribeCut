@@ -114,7 +114,115 @@ export interface ClipTransform {
   fitMode: VideoFitMode
 }
 
-export type CanvasInteractionMode = 'select' | 'transform' | 'crop'
+export type CanvasInteractionMode = 'select' | 'transform' | 'crop' | 'mask'
+
+export interface ColorBasicAdjustments {
+  exposure: number // -100..100 (stops * 50)
+  brightness: number // -100..100
+  contrast: number // -100..100
+  highlights: number // -100..100
+  shadows: number // -100..100
+  whites: number // -100..100
+  blacks: number // -100..100
+  temperature: number // -100..100 (cool..warm)
+  tint: number // -100..100 (green..magenta)
+  saturation: number // -100..100
+  vibrance: number // -100..100
+  sharpen: number // 0..100
+  vignette: number // -100..100
+  fade: number // 0..100
+  grain: number // 0..100
+}
+
+export type HslChannelId =
+  | 'red'
+  | 'orange'
+  | 'yellow'
+  | 'green'
+  | 'cyan'
+  | 'blue'
+  | 'purple'
+  | 'magenta'
+
+export interface HslChannelAdjustment {
+  hue: number // -180..180 deg
+  saturation: number // -100..100
+  luminance: number // -100..100
+}
+
+export interface CurvePoint {
+  x: number // 0..1
+  y: number // 0..1
+}
+
+export type CurveChannelId = 'master' | 'red' | 'green' | 'blue'
+
+export interface RgbCurvesAdjustments {
+  master: CurvePoint[]
+  red: CurvePoint[]
+  green: CurvePoint[]
+  blue: CurvePoint[]
+}
+
+export interface ColorWheelValue {
+  /** Chromaticity X shift (-1..1, red-cyan axis) */
+  x: number
+  /** Chromaticity Y shift (-1..1, yellow-blue / green-magenta axis) */
+  y: number
+  /** Master luminance offset for this tonal range (-1..1) */
+  luma: number
+}
+
+export interface ColorWheelsAdjustments {
+  lift: ColorWheelValue // Shadows
+  gamma: ColorWheelValue // Midtones
+  gain: ColorWheelValue // Highlights
+  offset: ColorWheelValue // Global offset
+}
+
+export interface LutAsset {
+  id: string
+  name: string
+  fileName: string
+  size: number
+  /** Flattened RGB Float32Array of length size^3 * 3 in R-fastest (.cube) order, values 0..1 */
+  data: Float32Array
+  domainMin: [number, number, number]
+  domainMax: [number, number, number]
+  builtIn?: boolean
+}
+
+export interface ClipColorGrade {
+  enabled: boolean
+  basic: ColorBasicAdjustments
+  hsl: Record<HslChannelId, HslChannelAdjustment>
+  curves: RgbCurvesAdjustments
+  wheels: ColorWheelsAdjustments
+  lutId: string | null
+  lutIntensity: number // 0..100
+  activePresetId?: string | null
+}
+
+export type ClipMaskShape =
+  | 'none'
+  | 'linear'
+  | 'mirror'
+  | 'circle'
+  | 'rectangle'
+  | 'heart'
+  | 'star'
+
+export interface ClipMask {
+  shape: ClipMaskShape
+  centerX: number // 0..100 (% of canvas width)
+  centerY: number // 0..100 (% of canvas height)
+  width: number // 5..150 (% of canvas width)
+  height: number // 5..150 (% of canvas height)
+  rotation: number // -180..180 deg
+  feather: number // 0..100 (%)
+  cornerRadius: number // 0..50 (% for rectangle)
+  invert: boolean
+}
 
 export interface VideoClip {
   id: string
@@ -127,6 +235,8 @@ export interface VideoClip {
   transform?: ClipTransform
   crop?: ClipCrop
   keyframes?: Keyframe[]
+  colorGrade?: ClipColorGrade
+  mask?: ClipMask
 }
 
 export interface AudioClip {
