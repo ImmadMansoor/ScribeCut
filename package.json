@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "description": "Free, offline, open-source Descript & Submagic alternative — edit talking videos like a Google Doc right in your browser.",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",

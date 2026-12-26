@@ -83,4 +83,6 @@ Contributions, bug reports, caption presets, LUTs, and feature PRs are very welc
 
 ## License
 
-MIT © 2026 [Muhammad Immad Mansoor](https://github.com/ImmadMansoor)
+[GNU AGPL-3.0](./LICENSE) © 2026 [Muhammad Immad Mansoor](https://github.com/ImmadMansoor) ([second account: @Mtayyab666](https://github.com/Mtayyab666))
+
+You're free to use ScribeCut for personal or commercial video editing — your exported videos belong entirely to you. If you modify ScribeCut or use its source code to build/host an app or website, you must also keep your source code open under **AGPL-3.0**.
