@@ -110,16 +110,127 @@ export type CaptionPresetId =
   | 'mrbeast'
   | 'cinema'
   | 'neon'
+  | 'poster'
+  | 'outline-pill'
+  | 'gold-luxury'
+  | 'comic-pop'
+  | 'retro-box'
+  | 'clean-shadow'
 
-export interface CaptionSettings {
+export type TextCaseMode = 'none' | 'upper' | 'lower' | 'title'
+export type TextAlignMode = 'left' | 'center' | 'right'
+export type FontWeightMode = 'normal' | 'bold' | 'black'
+
+export type CaptionAnimationId =
+  | 'pop'
+  | 'bounce'
+  | 'slide-up'
+  | 'fade'
+  | 'zoom'
+  | 'typewriter'
+  | 'karaoke-pill'
+  | 'glow-pulse'
+  | 'none'
+
+export interface TextStrokeStyle {
+  enabled: boolean
+  color: string
+  width: number // 0..24
+}
+
+export interface TextBackgroundStyle {
+  enabled: boolean
+  mode: 'box' | 'pill'
+  color: string
+  opacity: number // 0..100
+  radius: number // 0..48
+  padX: number // 0..48
+  padY: number // 0..32
+  offsetX: number // -24..24
+  offsetY: number // -24..24
+}
+
+export interface TextGlowStyle {
+  enabled: boolean
+  color: string
+  intensity: number // 0..100
+  range: number // 0..60
+}
+
+export interface TextShadowStyle {
+  enabled: boolean
+  color: string
+  opacity: number // 0..100
+  blur: number // 0..40
+  distance: number // 0..30
+  angle: number // -180..180 deg
+}
+
+export interface TextCurveStyle {
+  enabled: boolean
+  strength: number // -100..100
+}
+
+/**
+ * Shared typography + styling properties used by both Auto Captions and standalone Text Overlays.
+ */
+export interface TextStyleCore {
+  fontFamily: string
+  fontSize: number // percentage of base scale (50..180)
+  fontWeight: FontWeightMode
+  italic: boolean
+  underline: boolean
+  textCase: TextCaseMode
+  letterSpacing: number // -4..20
+  lineHeight: number // 0.9..2.0
+  textAlign: TextAlignMode
+  color: string
+  activeColor: string
+  opacity: number // 0..100
+  positionX: number // 10..90 (% from left)
+  positionY: number // 10..90 (% from top)
+  rotation: number // -180..180 deg
+  animation: CaptionAnimationId
+  stroke: TextStrokeStyle
+  background: TextBackgroundStyle
+  glow: TextGlowStyle
+  shadow: TextShadowStyle
+  curve: TextCurveStyle
+}
+
+export interface CaptionSettings extends TextStyleCore {
   enabled: boolean
   preset: CaptionPresetId
-  fontSize: number // percentage of base scale (60..160)
-  wordsPerLine: number // 1..5
-  positionY: number // 15..90 (% from top)
-  activeColor: string
+  wordsPerLine: number // 1..6
+  /** Kept in sync with textCase === 'upper' for legacy callers */
   uppercase: boolean
   showEmojis: boolean
+  /** When true, styling edits apply to all captions; when false, edits target the selected caption block */
+  applyToAll: boolean
+  /** Per-caption-block style overrides keyed by the block's first token id */
+  groupOverrides: Record<string, Partial<TextStyleCore>>
+}
+
+export interface TextOverlayClip {
+  id: string
+  text: string
+  timelineStart: number // seconds on edited timeline
+  timelineEnd: number // seconds on edited timeline
+  style: TextStyleCore
+}
+
+export interface SavedCaptionPreset {
+  id: string
+  name: string
+  createdAt: number
+  style: TextStyleCore
+}
+
+export interface CustomFontEntry {
+  id: string
+  name: string
+  family: string
+  fileName: string
 }
 
 export type AspectRatio = 'original' | '9:16' | '1:1' | '16:9'
@@ -171,9 +282,9 @@ export interface ExportProgress {
   percent: number
 }
 
-export type StudioLeftTab = 'media' | 'audio' | 'transcript'
+export type StudioLeftTab = 'media' | 'audio' | 'text' | 'transcript'
 
 export interface SelectedTimelineItem {
-  kind: 'video' | 'audio'
+  kind: 'video' | 'audio' | 'text'
   id: string
 }

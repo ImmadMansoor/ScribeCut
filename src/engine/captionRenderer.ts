@@ -1,14 +1,19 @@
 import type {
   AspectRatio,
-  CaptionPresetId,
+  CaptionAnimationId,
   CaptionSettings,
+  FontWeightMode,
   FramingSettings,
   KeptSegment,
+  TextCaseMode,
+  TextOverlayClip,
+  TextStyleCore,
   TranscriptToken,
 } from '../types/editor'
+import { VISUAL_CAPTION_PRESETS } from './textPresets'
 
 export interface CaptionPresetMeta {
-  id: CaptionPresetId
+  id: CaptionSettings['preset']
   name: string
   tagline: string
   defaultActiveColor: string
@@ -16,56 +21,16 @@ export interface CaptionPresetMeta {
   previewBg: string
 }
 
-export const CAPTION_PRESETS: CaptionPresetMeta[] = [
-  {
-    id: 'hormozi',
-    name: 'Hormozi Bold',
-    tagline: 'Heavy stroke + yellow active pop',
-    defaultActiveColor: '#facc15',
-    defaultUppercase: true,
-    previewBg: 'from-amber-500/20 to-yellow-500/5',
-  },
-  {
-    id: 'submagic',
-    name: 'Submagic Glow',
-    tagline: 'Emerald highlight pill + pop',
-    defaultActiveColor: '#34d399',
-    defaultUppercase: true,
-    previewBg: 'from-emerald-500/20 to-teal-500/5',
-  },
-  {
-    id: 'mrbeast',
-    name: 'MrBeast Punch',
-    tagline: 'Comic display impact + bounce',
-    defaultActiveColor: '#fb923c',
-    defaultUppercase: true,
-    previewBg: 'from-orange-500/20 to-red-500/5',
-  },
-  {
-    id: 'minimal',
-    name: 'Clean Glass',
-    tagline: 'Sleek pill for tutorials & tech',
-    defaultActiveColor: '#818cf8',
-    defaultUppercase: false,
-    previewBg: 'from-indigo-500/20 to-slate-500/5',
-  },
-  {
-    id: 'cinema',
-    name: 'Cinema Serif',
-    tagline: 'Editorial documentary elegance',
-    defaultActiveColor: '#fde68a',
-    defaultUppercase: false,
-    previewBg: 'from-stone-500/20 to-zinc-500/5',
-  },
-  {
-    id: 'neon',
-    name: 'Neon Cyber',
-    tagline: 'Electric glow active word',
-    defaultActiveColor: '#22d3ee',
-    defaultUppercase: true,
-    previewBg: 'from-cyan-500/20 to-fuchsia-500/5',
-  },
-]
+export const CAPTION_PRESETS: CaptionPresetMeta[] = VISUAL_CAPTION_PRESETS.map(
+  (p) => ({
+    id: p.id,
+    name: p.name,
+    tagline: p.tagline,
+    defaultActiveColor: p.style.activeColor,
+    defaultUppercase: p.style.textCase === 'upper',
+    previewBg: p.swatchBg,
+  })
+)
 
 const KEYWORD_EMOJIS: Record<string, string> = {
   video: '🎬',
@@ -136,6 +101,7 @@ export function getOutputDimensions(
 }
 
 export interface CaptionGroup {
+  id: string
   words: TranscriptToken[]
   start: number
   end: number
@@ -155,46 +121,257 @@ export function buildCaptionGroups(
   const groups: CaptionGroup[] = []
   let current: TranscriptToken[] = []
 
+  const flush = () => {
+    if (current.length === 0) return
+    groups.push({
+      id: current[0].id,
+      words: current,
+      start: current[0].start,
+      end: current[current.length - 1].end,
+    })
+    current = []
+  }
+
   for (let i = 0; i < keptWords.length; i++) {
     const word = keptWords[i]
     const prev = current[current.length - 1]
     const gap = prev ? word.start - prev.end : 0
 
     if (current.length > 0 && (current.length >= wordsPerLine || gap > 0.45)) {
-      groups.push({
-        words: current,
-        start: current[0].start,
-        end: current[current.length - 1].end,
-      })
-      current = []
+      flush()
     }
 
     current.push(word)
 
     if (/[.!?]$/.test(word.text) && current.length >= Math.min(2, wordsPerLine)) {
-      groups.push({
-        words: current,
-        start: current[0].start,
-        end: current[current.length - 1].end,
-      })
-      current = []
+      flush()
     }
   }
 
-  if (current.length > 0) {
-    groups.push({
-      words: current,
-      start: current[0].start,
-      end: current[current.length - 1].end,
-    })
-  }
-
+  flush()
   return groups
 }
 
+export function applyTextCase(text: string, mode: TextCaseMode): string {
+  if (mode === 'upper') return text.toUpperCase()
+  if (mode === 'lower') return text.toLowerCase()
+  if (mode === 'title') {
+    return text.replace(
+      /\b([a-zA-Z])([a-zA-Z']*)/g,
+      (_, first: string, rest: string) => first.toUpperCase() + rest.toLowerCase()
+    )
+  }
+  return text
+}
+
 /**
- * Renders one video frame + crop + auto punch-in zoom + animated word-by-word captions
- * onto any 2D Canvas (shared by live preview and MP4 exporter for 100% WYSIWYG output).
+ * Merges global caption styling with any per-caption-block override (when Apply-to-all was off).
+ */
+export function resolveEffectiveCaptionStyle(
+  captions: CaptionSettings,
+  groupId: string
+): TextStyleCore {
+  const ov = captions.groupOverrides?.[groupId]
+  if (!ov) return captions
+  return {
+    ...captions,
+    ...ov,
+    stroke: ov.stroke ? { ...captions.stroke, ...ov.stroke } : captions.stroke,
+    background: ov.background
+      ? { ...captions.background, ...ov.background }
+      : captions.background,
+    glow: ov.glow ? { ...captions.glow, ...ov.glow } : captions.glow,
+    shadow: ov.shadow ? { ...captions.shadow, ...ov.shadow } : captions.shadow,
+    curve: ov.curve ? { ...captions.curve, ...ov.curve } : captions.curve,
+  }
+}
+
+export interface CurvedCharPlacement {
+  char: string
+  x: number
+  y: number
+  angle: number // radians
+}
+
+/**
+ * Pure geometry helper computing per-character positions & tangent rotations
+ * along a circular arc. strength in [-100, 100]: positive curves upward (arch),
+ * negative curves downward (smile).
+ */
+export function computeCurvedCharPlacements(
+  chars: string[],
+  charWidths: number[],
+  letterSpacing: number,
+  strength: number
+): CurvedCharPlacement[] {
+  if (chars.length === 0) return []
+  const clamped = Math.max(-100, Math.min(100, strength))
+  const totalWidth =
+    charWidths.reduce((acc, w) => acc + w, 0) +
+    Math.max(0, chars.length - 1) * letterSpacing
+
+  if (Math.abs(clamped) < 0.5 || totalWidth <= 1) {
+    let cursor = -totalWidth / 2
+    return chars.map((char, i) => {
+      const w = charWidths[i] ?? 0
+      const x = cursor + w / 2
+      cursor += w + letterSpacing
+      return { char, x, y: 0, angle: 0 }
+    })
+  }
+
+  // Max sweep is ~300 degrees (5.2 rad) at |strength| = 100
+  const maxSweepRad = (Math.abs(clamped) / 100) * Math.PI * 1.65
+  const radius = Math.max(40, totalWidth / maxSweepRad)
+  const sign = clamped > 0 ? 1 : -1
+
+  let cursor = -totalWidth / 2
+  return chars.map((char, i) => {
+    const w = charWidths[i] ?? 0
+    const arcOffset = cursor + w / 2
+    cursor += w + letterSpacing
+    const theta = (arcOffset / radius) * sign
+    // For positive strength (arch), center of circle sits below text at y = +radius
+    const x = Math.sin(theta) * radius * sign
+    const y = (radius - Math.cos(theta) * radius) * sign
+    return {
+      char,
+      x,
+      y,
+      angle: theta,
+    }
+  })
+}
+
+function hexToRgba(hex: string, opacityPercent: number): string {
+  const clean = hex.replace('#', '').trim()
+  const alpha = Math.max(0, Math.min(1, opacityPercent / 100))
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16)
+    const g = parseInt(clean[1] + clean[1], 16)
+    const b = parseInt(clean[2] + clean[2], 16)
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`
+  }
+  if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16)
+    const g = parseInt(clean.slice(2, 4), 16)
+    const b = parseInt(clean.slice(4, 6), 16)
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`
+  }
+  return hex
+}
+
+function fontWeightToCss(weight: FontWeightMode): string {
+  if (weight === 'normal') return '400'
+  if (weight === 'bold') return '700'
+  return '900'
+}
+
+function measureWithTracking(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  trackingPx: number
+): number {
+  if (!text) return 0
+  const base = ctx.measureText(text).width
+  if (Math.abs(trackingPx) < 0.05 || text.length <= 1) return base
+  return base + (text.length - 1) * trackingPx
+}
+
+function drawTextWithTracking(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  centerX: number,
+  y: number,
+  trackingPx: number,
+  mode: 'fill' | 'stroke'
+): void {
+  if (!text) return
+  if (Math.abs(trackingPx) < 0.05 || text.length <= 1) {
+    if (mode === 'stroke') ctx.strokeText(text, centerX, y)
+    else ctx.fillText(text, centerX, y)
+    return
+  }
+
+  const chars = Array.from(text)
+  const widths = chars.map((c) => ctx.measureText(c).width)
+  const totalW =
+    widths.reduce((a, b) => a + b, 0) + (chars.length - 1) * trackingPx
+  let x = centerX - totalW / 2
+  for (let i = 0; i < chars.length; i++) {
+    const cx = x + widths[i] / 2
+    if (mode === 'stroke') ctx.strokeText(chars[i], cx, y)
+    else ctx.fillText(chars[i], cx, y)
+    x += widths[i] + trackingPx
+  }
+}
+
+interface MotionTransform {
+  scale: number
+  offsetY: number
+  opacity: number
+  glowBoost: number
+}
+
+function evaluateAnimationMotion(
+  animation: CaptionAnimationId,
+  elapsedSec: number,
+  fontSize: number
+): MotionTransform {
+  const t = Math.max(0, elapsedSec)
+  switch (animation) {
+    case 'pop': {
+      const pop = 1 + 0.16 * Math.exp(-t * 14) + 0.05
+      return { scale: pop, offsetY: 0, opacity: 1, glowBoost: 0 }
+    }
+    case 'bounce': {
+      const p = Math.min(1, t / 0.24)
+      const dy = -Math.sin(p * Math.PI) * fontSize * 0.22 * (1 - p * 0.4)
+      const sc = 1 + 0.1 * Math.exp(-t * 10)
+      return { scale: sc, offsetY: dy, opacity: 1, glowBoost: 0 }
+    }
+    case 'slide-up': {
+      const p = Math.min(1, t / 0.16)
+      const ease = 1 - Math.pow(1 - p, 3)
+      return {
+        scale: 1,
+        offsetY: (1 - ease) * fontSize * 0.32,
+        opacity: 0.25 + 0.75 * ease,
+        glowBoost: 0,
+      }
+    }
+    case 'zoom': {
+      const p = Math.min(1, t / 0.15)
+      const ease = 1 - Math.pow(1 - p, 3)
+      return {
+        scale: 0.72 + 0.34 * ease,
+        offsetY: 0,
+        opacity: Math.min(1, 0.3 + ease * 0.7),
+        glowBoost: 0,
+      }
+    }
+    case 'fade': {
+      const p = Math.min(1, t / 0.18)
+      return { scale: 1, offsetY: 0, opacity: 0.2 + 0.8 * p, glowBoost: 0 }
+    }
+    case 'glow-pulse': {
+      const pulse = 0.5 + 0.5 * Math.sin(t * 9)
+      return { scale: 1.04, offsetY: 0, opacity: 1, glowBoost: 12 * pulse }
+    }
+    case 'karaoke-pill': {
+      const pop = 1 + 0.12 * Math.exp(-t * 14) + 0.04
+      return { scale: pop, offsetY: 0, opacity: 1, glowBoost: 0 }
+    }
+    case 'typewriter':
+    case 'none':
+    default:
+      return { scale: 1, offsetY: 0, opacity: 1, glowBoost: 0 }
+  }
+}
+
+/**
+ * Renders one video frame + crop + auto punch-in zoom + styled auto-captions +
+ * standalone Text Overlay clips onto any 2D Canvas (100% WYSIWYG between live preview & MP4 export).
  */
 export function renderCompositeFrame(
   ctx: CanvasRenderingContext2D,
@@ -203,7 +380,9 @@ export function renderCompositeFrame(
   activeSegment: KeptSegment | null,
   captionGroups: CaptionGroup[],
   captions: CaptionSettings,
-  framing: FramingSettings
+  framing: FramingSettings,
+  editedTime = 0,
+  textOverlays: TextOverlayClip[] = []
 ): void {
   const cw = ctx.canvas.width
   const ch = ctx.canvas.height
@@ -229,7 +408,7 @@ export function renderCompositeFrame(
 
   // Pan X (-50..50 maps across available horizontal slack)
   const maxShiftX = Math.max(0, vw - cropW)
-  const panFraction = (framing.panX + 50) / 100 // 0..1
+  const panFraction = (framing.panX + 50) / 100
   const sxBase = maxShiftX * panFraction
   const syBase = Math.max(0, (vh - cropH) / 2)
 
@@ -249,67 +428,63 @@ export function renderCompositeFrame(
   ctx.drawImage(video, sx, sy, zoomedW, zoomedH, 0, 0, cw, ch)
   ctx.restore()
 
-  if (!captions.enabled) return
-
-  // Find active caption group at current sourceTime without overlapping into the next group
-  let activeGroup: CaptionGroup | undefined
-  for (let i = 0; i < captionGroups.length; i++) {
-    const g = captionGroups[i]
-    const next = captionGroups[i + 1]
-    const effectiveStart = g.start - 0.03
-    const effectiveEnd = next
-      ? Math.min(g.end + 0.14, next.start - 0.01)
-      : g.end + 0.14
-    if (sourceTime >= effectiveStart && sourceTime <= effectiveEnd) {
-      activeGroup = g
-      break
+  // 1. Render Auto-Captions if enabled
+  if (captions.enabled) {
+    let activeGroup: CaptionGroup | undefined
+    for (let i = 0; i < captionGroups.length; i++) {
+      const g = captionGroups[i]
+      const next = captionGroups[i + 1]
+      const effectiveStart = g.start - 0.03
+      const effectiveEnd = next
+        ? Math.min(g.end + 0.14, next.start - 0.01)
+        : g.end + 0.14
+      if (sourceTime >= effectiveStart && sourceTime <= effectiveEnd) {
+        activeGroup = g
+        break
+      }
+    }
+    if (activeGroup) {
+      const effectiveStyle = resolveEffectiveCaptionStyle(captions, activeGroup.id)
+      drawStyledCaptionGroup(
+        ctx,
+        activeGroup,
+        sourceTime,
+        effectiveStyle,
+        captions.showEmojis
+      )
     }
   }
-  if (!activeGroup) return
 
-  drawCaptionGroup(ctx, activeGroup, sourceTime, captions)
+  // 2. Render Standalone Text Overlays active at editedTime
+  for (const overlay of textOverlays) {
+    if (editedTime >= overlay.timelineStart && editedTime <= overlay.timelineEnd) {
+      drawTextOverlayClip(ctx, overlay, editedTime)
+    }
+  }
 }
 
-function drawCaptionGroup(
+function drawStyledCaptionGroup(
   ctx: CanvasRenderingContext2D,
   group: CaptionGroup,
   sourceTime: number,
-  settings: CaptionSettings
+  style: TextStyleCore,
+  showEmojis: boolean
 ): void {
   const cw = ctx.canvas.width
   const ch = ctx.canvas.height
   const minDim = Math.min(cw, ch)
-  const basePx = minDim * 0.068 * (settings.fontSize / 100)
+  const scaleFactor = minDim / 720
+  const basePx = minDim * 0.068 * (style.fontSize / 100)
 
-  let fontFamily = `'Montserrat', 'Inter', sans-serif`
-  let fontWeight = '900'
-  let fontStyle = 'normal'
+  const fontWeight = fontWeightToCss(style.fontWeight)
+  const fontStyle = style.italic ? 'italic' : 'normal'
+  const trackingPx = style.letterSpacing * scaleFactor
 
-  if (settings.preset === 'mrbeast') {
-    fontFamily = `'Bangers', 'Montserrat', sans-serif`
-    fontWeight = '400'
-  } else if (settings.preset === 'minimal') {
-    fontFamily = `'Inter', sans-serif`
-    fontWeight = '700'
-  } else if (settings.preset === 'cinema') {
-    fontFamily = `'Playfair Display', Georgia, serif`
-    fontWeight = '700'
-    fontStyle = 'italic'
-  }
-
-  const fontSize =
-    settings.preset === 'mrbeast' ? basePx * 1.24 : settings.preset === 'minimal' ? basePx * 0.78 : basePx
-
-  ctx.save()
-  ctx.textBaseline = 'middle'
-  ctx.textAlign = 'center'
-
-  // Determine active word index
+  // Active word index
   let activeIdx = group.words.findIndex(
     (w) => sourceTime >= w.start - 0.02 && sourceTime <= w.end + 0.04
   )
   if (activeIdx === -1) {
-    // Pick last spoken word in group
     for (let i = group.words.length - 1; i >= 0; i--) {
       if (sourceTime >= group.words[i].start) {
         activeIdx = i
@@ -319,9 +494,17 @@ function drawCaptionGroup(
     if (activeIdx === -1) activeIdx = 0
   }
 
+  // Typewriter reveals words up to activeIdx
+  const visibleWords =
+    style.animation === 'typewriter'
+      ? group.words.slice(0, activeIdx + 1)
+      : group.words
+
+  if (visibleWords.length === 0) return
+
   // Optional smart emoji above active caption group
   let matchedEmoji = ''
-  if (settings.showEmojis) {
+  if (showEmojis) {
     for (const w of group.words) {
       const clean = w.text.toLowerCase().replace(/[^a-z]/g, '')
       if (KEYWORD_EMOJIS[clean]) {
@@ -331,30 +514,37 @@ function drawCaptionGroup(
     }
   }
 
-  // Format displayed word strings
-  const labels = group.words.map((w) =>
-    settings.uppercase ? w.text.toUpperCase() : w.text
-  )
+  const labels = visibleWords.map((w) => applyTextCase(w.text, style.textCase))
 
-  const maxLineW = cw * 0.84
-  let effectiveFontSize = fontSize
-  ctx.font = `${fontStyle} ${fontWeight} ${effectiveFontSize}px ${fontFamily}`
+  ctx.save()
+  ctx.globalAlpha = Math.max(0, Math.min(1, style.opacity / 100))
+  ctx.textBaseline = 'middle'
+  ctx.textAlign = 'center'
+
+  const maxLineW = cw * 0.86
+  let effectiveFontSize = basePx
+  ctx.font = `${fontStyle} ${fontWeight} ${effectiveFontSize}px ${style.fontFamily}`
+
   const widestWord = Math.max(
     1,
-    ...labels.map((label) => ctx.measureText(label).width * 1.06)
+    ...labels.map((label) => measureWithTracking(ctx, label, trackingPx) * 1.05)
   )
   if (widestWord > maxLineW) {
     effectiveFontSize = Math.max(14, effectiveFontSize * (maxLineW / widestWord))
-    ctx.font = `${fontStyle} ${fontWeight} ${effectiveFontSize}px ${fontFamily}`
+    ctx.font = `${fontStyle} ${fontWeight} ${effectiveFontSize}px ${style.fontFamily}`
   }
 
-  const spaceW = Math.max(ctx.measureText(' ').width * 1.5, effectiveFontSize * 0.36)
-  const wordWidths = labels.map((label) => ctx.measureText(label).width * 1.06)
+  const spaceW = Math.max(
+    ctx.measureText(' ').width * 1.35 + trackingPx,
+    effectiveFontSize * 0.34
+  )
+  const wordWidths = labels.map((label) =>
+    measureWithTracking(ctx, label, trackingPx)
+  )
 
-  // Wrap into 1 or 2 lines if total width exceeds 84% of canvas
+  // Wrap into lines
   const lines: number[][] = [[]]
   let currentLineW = 0
-
   for (let i = 0; i < labels.length; i++) {
     const w = wordWidths[i]
     if (lines[lines.length - 1].length > 0 && currentLineW + spaceW + w > maxLineW) {
@@ -366,51 +556,154 @@ function drawCaptionGroup(
     }
   }
 
-  const lineHeight = effectiveFontSize * 1.28
+  const lineHeight = effectiveFontSize * Math.max(0.85, style.lineHeight)
   const totalBlockH = lines.length * lineHeight
-  const centerY = (settings.positionY / 100) * ch
-  const startY = centerY - totalBlockH / 2 + lineHeight / 2
+  const anchorX = (style.positionX / 100) * cw
+  const anchorY = (style.positionY / 100) * ch
+
+  // Apply anchor transform (position + rotation)
+  ctx.translate(anchorX, anchorY)
+  if (Math.abs(style.rotation) > 0.05) {
+    ctx.rotate((style.rotation * Math.PI) / 180)
+  }
+
+  // Group-level entrance animation for slide-up/fade/zoom when appropriate
+  const groupElapsed = Math.max(0, sourceTime - group.start)
+  if (
+    style.animation === 'slide-up' ||
+    style.animation === 'fade' ||
+    style.animation === 'zoom'
+  ) {
+    const gm = evaluateAnimationMotion(style.animation, groupElapsed, effectiveFontSize)
+    ctx.globalAlpha *= gm.opacity
+    ctx.translate(0, gm.offsetY)
+    ctx.scale(gm.scale, gm.scale)
+  }
+
+  const startY = -totalBlockH / 2 + lineHeight / 2
 
   // Draw optional emoji above block
   if (matchedEmoji) {
     ctx.save()
-    ctx.font = `${Math.round(effectiveFontSize * 1.05)}px 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif`
+    ctx.font = `${Math.round(effectiveFontSize * 1.02)}px 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif`
     ctx.shadowColor = 'rgba(0,0,0,0.55)'
     ctx.shadowBlur = 12
-    ctx.fillText(matchedEmoji, cw / 2, startY - lineHeight * 0.95)
+    ctx.fillText(matchedEmoji, 0, startY - lineHeight * 0.92)
     ctx.restore()
   }
 
-  // For 'minimal' preset, draw clean frosted pill behind each line
-  if (settings.preset === 'minimal') {
-    lines.forEach((lineIndices, lineIdx) => {
-      const lineW =
-        lineIndices.reduce((acc, idx) => acc + wordWidths[idx], 0) +
-        Math.max(0, lineIndices.length - 1) * spaceW
-      const y = startY + lineIdx * lineHeight
-      const padX = effectiveFontSize * 0.55
-      const padY = effectiveFontSize * 0.34
-      ctx.save()
-      ctx.fillStyle = 'rgba(10, 12, 18, 0.78)'
-      roundRect(
-        ctx,
-        cw / 2 - lineW / 2 - padX,
-        y - effectiveFontSize / 2 - padY / 2,
-        lineW + padX * 2,
-        effectiveFontSize + padY,
-        effectiveFontSize * 0.35
-      )
-      ctx.fill()
-      ctx.restore()
-    })
-  }
-
-  // Draw words with per-preset highlight & pop animation
-  lines.forEach((lineIndices, lineIdx) => {
-    const lineW =
+  const lineWidths = lines.map(
+    (lineIndices) =>
       lineIndices.reduce((acc, idx) => acc + wordWidths[idx], 0) +
       Math.max(0, lineIndices.length - 1) * spaceW
-    let x = cw / 2 - lineW / 2
+  )
+  const maxRenderedLineW = Math.max(1, ...lineWidths)
+
+  const getLineStartX = (lineW: number) => {
+    if (style.textAlign === 'left') return -maxRenderedLineW / 2
+    if (style.textAlign === 'right') return maxRenderedLineW / 2 - lineW
+    return -lineW / 2
+  }
+
+  // Curved / Arc Text Mode (only when Background is disabled, matching CapCut)
+  if (
+    style.curve.enabled &&
+    !style.background.enabled &&
+    Math.abs(style.curve.strength) >= 0.5
+  ) {
+    const fullText = labels.join(' ')
+    const chars = Array.from(fullText)
+    ctx.font = `${fontStyle} ${fontWeight} ${effectiveFontSize}px ${style.fontFamily}`
+    const charWidths = chars.map((c) => ctx.measureText(c).width)
+    const placements = computeCurvedCharPlacements(
+      chars,
+      charWidths,
+      trackingPx,
+      style.curve.strength
+    )
+
+    // Determine character range of active word so active highlight works on curved text too!
+    let activeCharStart = 0
+    let activeCharEnd = 0
+    let cursor = 0
+    labels.forEach((lbl, idx) => {
+      if (idx === activeIdx) {
+        activeCharStart = cursor
+        activeCharEnd = cursor + Array.from(lbl).length
+      }
+      cursor += Array.from(lbl).length + 1
+    })
+
+    for (let i = 0; i < placements.length; i++) {
+      const p = placements[i]
+      const isCharActive = i >= activeCharStart && i < activeCharEnd
+      ctx.save()
+      ctx.translate(p.x, p.y)
+      ctx.rotate(p.angle)
+      ctx.font = `${fontStyle} ${fontWeight} ${effectiveFontSize}px ${style.fontFamily}`
+      renderSingleGlyphOrWord(
+        ctx,
+        p.char,
+        effectiveFontSize,
+        0,
+        scaleFactor,
+        style,
+        isCharActive,
+        0
+      )
+      ctx.restore()
+    }
+    ctx.restore()
+    return
+  }
+
+  // Background Box or Per-Line Pill
+  if (style.background.enabled) {
+    const bg = style.background
+    const padX = bg.padX * scaleFactor
+    const padY = bg.padY * scaleFactor
+    const radius = bg.radius * scaleFactor
+    const offX = bg.offsetX * scaleFactor
+    const offY = bg.offsetY * scaleFactor
+    const bgFill = hexToRgba(bg.color, bg.opacity)
+
+    ctx.save()
+    ctx.fillStyle = bgFill
+    if (bg.mode === 'box') {
+      const boxW = maxRenderedLineW + padX * 2
+      const boxH = totalBlockH + padY * 1.4
+      roundRect(
+        ctx,
+        -boxW / 2 + offX,
+        -boxH / 2 + offY,
+        boxW,
+        boxH,
+        radius
+      )
+      ctx.fill()
+    } else {
+      lines.forEach((_, lineIdx) => {
+        const lineW = lineWidths[lineIdx]
+        const lx = getLineStartX(lineW)
+        const ly = startY + lineIdx * lineHeight
+        roundRect(
+          ctx,
+          lx - padX + offX,
+          ly - effectiveFontSize / 2 - padY * 0.55 + offY,
+          lineW + padX * 2,
+          effectiveFontSize + padY * 1.1,
+          radius
+        )
+        ctx.fill()
+      })
+    }
+    ctx.restore()
+  }
+
+  // Draw each word
+  lines.forEach((lineIndices, lineIdx) => {
+    const lineW = lineWidths[lineIdx]
+    let x = getLineStartX(lineW)
     const y = startY + lineIdx * lineHeight
 
     for (const idx of lineIndices) {
@@ -418,68 +711,281 @@ function drawCaptionGroup(
       const w = wordWidths[idx]
       const wordCenterX = x + w / 2
       const isActive = idx === activeIdx
-      const token = group.words[idx]
+      const token = visibleWords[idx]
 
-      // Smooth spring pop on word entry (first 120ms of active word)
-      const elapsed = Math.max(0, sourceTime - token.start)
-      const popScale =
-        isActive && settings.preset !== 'cinema'
-          ? 1 + 0.14 * Math.exp(-elapsed * 14) + 0.06
-          : 1
+      const wordElapsed = Math.max(0, sourceTime - token.start)
+      const wordMotion =
+        isActive &&
+        (style.animation === 'pop' ||
+          style.animation === 'bounce' ||
+          style.animation === 'karaoke-pill' ||
+          style.animation === 'glow-pulse')
+          ? evaluateAnimationMotion(style.animation, wordElapsed, effectiveFontSize)
+          : { scale: 1, offsetY: 0, opacity: 1, glowBoost: 0 }
 
       ctx.save()
-      ctx.translate(wordCenterX, y)
-      ctx.scale(popScale, popScale)
-      ctx.font = `${fontStyle} ${fontWeight} ${effectiveFontSize}px ${fontFamily}`
+      ctx.translate(wordCenterX, y + wordMotion.offsetY)
+      ctx.scale(wordMotion.scale, wordMotion.scale)
+      ctx.font = `${fontStyle} ${fontWeight} ${effectiveFontSize}px ${style.fontFamily}`
 
-      if (settings.preset === 'submagic' && isActive) {
+      // Active highlight pill (karaoke-pill animation)
+      if (style.animation === 'karaoke-pill' && isActive) {
         const px = effectiveFontSize * 0.24
         const py = effectiveFontSize * 0.18
-        ctx.fillStyle = settings.activeColor
-        ctx.shadowColor = settings.activeColor
-        ctx.shadowBlur = 18
-        roundRect(ctx, -w / 2 - px, -effectiveFontSize / 2 - py / 2, w + px * 2, effectiveFontSize + py, effectiveFontSize * 0.24)
+        ctx.save()
+        ctx.fillStyle = style.activeColor
+        ctx.shadowColor = style.activeColor
+        ctx.shadowBlur = 16 * scaleFactor
+        roundRect(
+          ctx,
+          -w / 2 - px,
+          -effectiveFontSize / 2 - py / 2,
+          w + px * 2,
+          effectiveFontSize + py,
+          effectiveFontSize * 0.24
+        )
         ctx.fill()
-        ctx.shadowBlur = 0
-        ctx.fillStyle = '#090a0f'
-        ctx.fillText(label, 0, 0)
-      } else if (settings.preset === 'neon') {
-        ctx.shadowColor = isActive ? settings.activeColor : 'rgba(0,0,0,0.85)'
-        ctx.shadowBlur = isActive ? 24 : 10
-        ctx.lineJoin = 'round'
-        ctx.lineWidth = Math.max(3, effectiveFontSize * 0.12)
-        ctx.strokeStyle = 'rgba(5, 7, 15, 0.92)'
-        ctx.strokeText(label, 0, 0)
-        ctx.fillStyle = isActive ? settings.activeColor : '#ffffff'
-        ctx.fillText(label, 0, 0)
-      } else if (settings.preset === 'minimal') {
-        ctx.fillStyle = isActive ? settings.activeColor : '#f4f4f5'
-        ctx.fillText(label, 0, 0)
-      } else if (settings.preset === 'cinema') {
-        ctx.shadowColor = 'rgba(0,0,0,0.9)'
-        ctx.shadowBlur = 14
-        ctx.shadowOffsetY = 3
-        ctx.fillStyle = isActive ? settings.activeColor : 'rgba(255,255,255,0.92)'
-        ctx.fillText(label, 0, 0)
+        ctx.restore()
+
+        // High-contrast dark ink on bright highlight pill
+        ctx.fillStyle = '#090A0F'
+        drawTextWithTracking(ctx, label, 0, 0, trackingPx, 'fill')
       } else {
-        // Hormozi & MrBeast heavy stroke + crisp shadow
-        ctx.lineJoin = 'round'
-        ctx.miterLimit = 2
-        ctx.shadowColor = 'rgba(0,0,0,0.88)'
-        ctx.shadowBlur = 10
-        ctx.shadowOffsetY = effectiveFontSize * 0.08
-        ctx.lineWidth = Math.max(5, effectiveFontSize * (settings.preset === 'mrbeast' ? 0.2 : 0.18))
-        ctx.strokeStyle = '#000000'
-        ctx.strokeText(label, 0, 0)
-        ctx.shadowBlur = 0
-        ctx.shadowOffsetY = 0
-        ctx.fillStyle = isActive ? settings.activeColor : '#ffffff'
-        ctx.fillText(label, 0, 0)
+        renderSingleGlyphOrWord(
+          ctx,
+          label,
+          effectiveFontSize,
+          trackingPx,
+          scaleFactor,
+          style,
+          isActive,
+          wordMotion.glowBoost
+        )
+      }
+
+      // Optional underline
+      if (style.underline) {
+        const ulY = effectiveFontSize * 0.44
+        const ulH = Math.max(2, effectiveFontSize * 0.065)
+        ctx.fillStyle = isActive ? style.activeColor : style.color
+        ctx.fillRect(-w / 2, ulY, w, ulH)
       }
 
       ctx.restore()
       x += w + spaceW
     }
+  })
+
+  ctx.restore()
+}
+
+function renderSingleGlyphOrWord(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  fontSize: number,
+  trackingPx: number,
+  scaleFactor: number,
+  style: TextStyleCore,
+  isActive: boolean,
+  glowBoost: number
+): void {
+  const fillColor = isActive ? style.activeColor : style.color
+
+  // 1. Optional Glow pass
+  if (style.glow.enabled && style.glow.intensity > 0) {
+    ctx.save()
+    const glowColor = isActive ? style.activeColor : style.glow.color
+    ctx.shadowColor = hexToRgba(glowColor, style.glow.intensity)
+    ctx.shadowBlur = (style.glow.range + glowBoost) * scaleFactor
+    ctx.fillStyle = fillColor
+    drawTextWithTracking(ctx, text, 0, 0, trackingPx, 'fill')
+    ctx.restore()
+  }
+
+  // 2. Shadow setup
+  ctx.save()
+  if (style.shadow.enabled && style.shadow.opacity > 0) {
+    const rad = (style.shadow.angle * Math.PI) / 180
+    ctx.shadowColor = hexToRgba(style.shadow.color, style.shadow.opacity)
+    ctx.shadowBlur = style.shadow.blur * scaleFactor
+    ctx.shadowOffsetX = Math.cos(rad) * style.shadow.distance * scaleFactor
+    ctx.shadowOffsetY = Math.sin(rad) * style.shadow.distance * scaleFactor
+  }
+
+  // 3. Optional Stroke pass
+  if (style.stroke.enabled && style.stroke.width > 0) {
+    ctx.lineJoin = 'round'
+    ctx.miterLimit = 2
+    ctx.lineWidth = Math.max(1.5, style.stroke.width * (fontSize / 50))
+    ctx.strokeStyle = style.stroke.color
+    drawTextWithTracking(ctx, text, 0, 0, trackingPx, 'stroke')
+    // Avoid doubling shadow onto fill
+    ctx.shadowBlur = 0
+    ctx.shadowOffsetX = 0
+    ctx.shadowOffsetY = 0
+  }
+
+  // 4. Fill pass
+  ctx.fillStyle = fillColor
+  drawTextWithTracking(ctx, text, 0, 0, trackingPx, 'fill')
+  ctx.restore()
+}
+
+function drawTextOverlayClip(
+  ctx: CanvasRenderingContext2D,
+  overlay: TextOverlayClip,
+  editedTime: number
+): void {
+  const raw = overlay.text.trim()
+  if (!raw) return
+  const style = overlay.style
+  const cw = ctx.canvas.width
+  const ch = ctx.canvas.height
+  const minDim = Math.min(cw, ch)
+  const scaleFactor = minDim / 720
+  const basePx = minDim * 0.068 * (style.fontSize / 100)
+  const fontWeight = fontWeightToCss(style.fontWeight)
+  const fontStyle = style.italic ? 'italic' : 'normal'
+  const trackingPx = style.letterSpacing * scaleFactor
+
+  const elapsed = Math.max(0, editedTime - overlay.timelineStart)
+  const motion = evaluateAnimationMotion(style.animation, elapsed, basePx)
+
+  const transformedLines = raw
+    .split('\n')
+    .map((line) => applyTextCase(line, style.textCase))
+
+  // Typewriter reveals characters progressively over first 0.8s
+  const linesToDraw =
+    style.animation === 'typewriter'
+      ? (() => {
+          const joined = transformedLines.join('\n')
+          const ratio = Math.min(1, elapsed / Math.min(0.9, Math.max(0.25, overlay.timelineEnd - overlay.timelineStart)))
+          const count = Math.max(1, Math.ceil(joined.length * ratio))
+          return joined.slice(0, count).split('\n')
+        })()
+      : transformedLines
+
+  ctx.save()
+  ctx.globalAlpha = Math.max(0, Math.min(1, (style.opacity / 100) * motion.opacity))
+  ctx.textBaseline = 'middle'
+  ctx.textAlign = 'center'
+  ctx.font = `${fontStyle} ${fontWeight} ${basePx}px ${style.fontFamily}`
+
+  const anchorX = (style.positionX / 100) * cw
+  const anchorY = (style.positionY / 100) * ch
+  ctx.translate(anchorX, anchorY + motion.offsetY)
+  if (Math.abs(style.rotation) > 0.05) {
+    ctx.rotate((style.rotation * Math.PI) / 180)
+  }
+  ctx.scale(motion.scale, motion.scale)
+
+  // Curved / Arc Text for single-line overlay
+  if (
+    style.curve.enabled &&
+    !style.background.enabled &&
+    Math.abs(style.curve.strength) >= 0.5
+  ) {
+    const joined = linesToDraw.join(' ')
+    const chars = Array.from(joined)
+    const charWidths = chars.map((c) => ctx.measureText(c).width)
+    const placements = computeCurvedCharPlacements(
+      chars,
+      charWidths,
+      trackingPx,
+      style.curve.strength
+    )
+    for (const p of placements) {
+      ctx.save()
+      ctx.translate(p.x, p.y)
+      ctx.rotate(p.angle)
+      renderSingleGlyphOrWord(
+        ctx,
+        p.char,
+        basePx,
+        0,
+        scaleFactor,
+        style,
+        false,
+        motion.glowBoost
+      )
+      ctx.restore()
+    }
+    ctx.restore()
+    return
+  }
+
+  const lineHeight = basePx * Math.max(0.85, style.lineHeight)
+  const totalH = linesToDraw.length * lineHeight
+  const lineWidths = linesToDraw.map((l) => measureWithTracking(ctx, l, trackingPx))
+  const maxW = Math.max(1, ...lineWidths)
+  const startY = -totalH / 2 + lineHeight / 2
+
+  const getCenterX = (lw: number) => {
+    if (style.textAlign === 'left') return -maxW / 2 + lw / 2
+    if (style.textAlign === 'right') return maxW / 2 - lw / 2
+    return 0
+  }
+
+  if (style.background.enabled) {
+    const bg = style.background
+    const padX = bg.padX * scaleFactor
+    const padY = bg.padY * scaleFactor
+    const radius = bg.radius * scaleFactor
+    const offX = bg.offsetX * scaleFactor
+    const offY = bg.offsetY * scaleFactor
+    ctx.save()
+    ctx.fillStyle = hexToRgba(bg.color, bg.opacity)
+    if (bg.mode === 'box') {
+      roundRect(
+        ctx,
+        -maxW / 2 - padX + offX,
+        -totalH / 2 - padY * 0.7 + offY,
+        maxW + padX * 2,
+        totalH + padY * 1.4,
+        radius
+      )
+      ctx.fill()
+    } else {
+      linesToDraw.forEach((_, idx) => {
+        const lw = lineWidths[idx]
+        const cx = getCenterX(lw)
+        const ly = startY + idx * lineHeight
+        roundRect(
+          ctx,
+          cx - lw / 2 - padX + offX,
+          ly - basePx / 2 - padY * 0.55 + offY,
+          lw + padX * 2,
+          basePx + padY * 1.1,
+          radius
+        )
+        ctx.fill()
+      })
+    }
+    ctx.restore()
+  }
+
+  linesToDraw.forEach((line, idx) => {
+    const lw = lineWidths[idx]
+    const cx = getCenterX(lw)
+    const ly = startY + idx * lineHeight
+    ctx.save()
+    ctx.translate(cx, ly)
+    renderSingleGlyphOrWord(
+      ctx,
+      line,
+      basePx,
+      trackingPx,
+      scaleFactor,
+      style,
+      false,
+      motion.glowBoost
+    )
+    if (style.underline) {
+      ctx.fillStyle = style.color
+      ctx.fillRect(-lw / 2, basePx * 0.44, lw, Math.max(2, basePx * 0.065))
+    }
+    ctx.restore()
   })
 
   ctx.restore()

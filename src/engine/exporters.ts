@@ -14,6 +14,7 @@ import type {
   KeptSegment,
   MediaAsset,
   ProjectSegment,
+  TextOverlayClip,
   TranscriptToken,
 } from '../types/editor'
 import {
@@ -289,6 +290,7 @@ export async function exportEditedMp4(params: {
   assetsById: Record<string, MediaAsset>
   segments: ProjectSegment[]
   audioClips: AudioClip[]
+  textOverlays?: TextOverlayClip[]
   captions: CaptionSettings
   framing: FramingSettings
   baseName: string
@@ -299,6 +301,7 @@ export async function exportEditedMp4(params: {
     assetsById,
     segments,
     audioClips,
+    textOverlays = [],
     captions,
     framing,
     baseName,
@@ -404,7 +407,9 @@ export async function exportEditedMp4(params: {
           pos.segment,
           groups,
           captions,
-          framing
+          framing,
+          editedTime,
+          textOverlays
         )
       }
     } else {

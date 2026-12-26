@@ -1,25 +1,49 @@
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Bold,
+  BookmarkPlus,
+  ChevronDown,
+  ChevronRight,
   Download,
   FileCode2,
   FileText,
   Film,
+  Italic,
   Loader2,
   Music,
+  RotateCcw,
   Sliders,
   Sparkles,
   Subtitles,
+  Trash2,
+  Type,
+  Underline,
+  Upload,
   Volume2,
   VolumeX,
 } from 'lucide-react'
-import { useState } from 'react'
-import { CAPTION_PRESETS } from '../engine/captionRenderer'
+import { useMemo, useState } from 'react'
+import { resolveEffectiveCaptionStyle } from '../engine/captionRenderer'
+import { getAllFontOptions } from '../engine/fontManager'
+import {
+  CAPTION_ANIMATIONS,
+  VISUAL_CAPTION_PRESETS,
+} from '../engine/textPresets'
 import { formatTime } from '../engine/timeline'
 import type {
   AudioClip,
   CaptionSettings,
+  CustomFontEntry,
   ExportProgress,
   FramingSettings,
+  SavedCaptionPreset,
   SilenceSettings,
+  TextAlignMode,
+  TextCaseMode,
+  TextOverlayClip,
+  TextStyleCore,
   VideoClip,
 } from '../types/editor'
 
@@ -30,12 +54,22 @@ interface StyleSidebarProps {
   exportProgress: ExportProgress
   selectedVideoClip: VideoClip | null
   selectedAudioClip: AudioClip | null
+  selectedTextOverlay: TextOverlayClip | null
+  selectedCaptionGroupId: string | null
+  customFonts: CustomFontEntry[]
+  savedPresets: SavedCaptionPreset[]
   totalDuration: number
   videoClipCount: number
   audioClipCount: number
   onUpdateVideoClip: (clipId: string, patch: Partial<VideoClip>) => void
   onUpdateAudioClip: (clipId: string, patch: Partial<AudioClip>) => void
+  onUpdateTextOverlay: (clipId: string, patch: Partial<TextOverlayClip>) => void
+  onClearSelectedTextOverlay: () => void
   onCaptionsChange: (next: CaptionSettings) => void
+  onHoverPreviewStyle: (style: TextStyleCore | null) => void
+  onSaveCustomPreset: (name: string, style: TextStyleCore) => void
+  onDeleteSavedPreset: (presetId: string) => void
+  onOpenFontsTab: () => void
   onFramingChange: (next: FramingSettings) => void
   onSilenceChange: (next: SilenceSettings) => void
   onExportMp4: () => void
@@ -46,13 +80,83 @@ interface StyleSidebarProps {
 
 const COLOR_SWATCHES = [
   '#C6FF34',
-  '#facc15',
-  '#7F3AED',
-  '#34d399',
-  '#fb923c',
-  '#22d3ee',
+  '#FACC15',
   '#FFFFFF',
+  '#34D399',
+  '#FB923C',
+  '#22D3EE',
+  '#7F3AED',
+  '#F43F5E',
 ]
+
+function CollapsibleSection({
+  title,
+  enabled,
+  onToggle,
+  defaultOpen = false,
+  badge,
+  children,
+}: {
+  title: string
+  enabled?: boolean
+  onToggle?: (next: boolean) => void
+  defaultOpen?: boolean
+  badge?: string
+  children: React.ReactNode
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+
+  return (
+    <div className="border border-[#222229] bg-black">
+      <div className="px-2.5 py-2 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="flex items-center gap-1.5 text-left flex-1 min-w-0 cursor-pointer"
+        >
+          {open ? (
+            <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+          )}
+          <span className="font-mono-tech text-[10px] font-bold uppercase tracking-wider text-white truncate">
+            {title}
+          </span>
+          {badge && (
+            <span className="font-mono-tech text-[9px] text-zinc-400">{badge}</span>
+          )}
+        </button>
+
+        {typeof enabled === 'boolean' && onToggle && (
+          <button
+            type="button"
+            onClick={() => {
+              const next = !enabled
+              onToggle(next)
+              if (next) setOpen(true)
+            }}
+            className={`w-8 h-4 p-0.5 transition-colors cursor-pointer shrink-0 ${
+              enabled ? 'bg-[#C6FF34]' : 'bg-[#27272E]'
+            }`}
+            title={enabled ? `Disable ${title}` : `Enable ${title}`}
+          >
+            <div
+              className={`w-3 h-3 transition-transform ${
+                enabled ? 'translate-x-4 bg-black' : 'translate-x-0 bg-zinc-400'
+              }`}
+            />
+          </button>
+        )}
+      </div>
+
+      {open && (
+        <div className="px-2.5 pb-2.5 pt-1.5 border-t border-[#18181F] space-y-2.5">
+          {children}
+        </div>
+      )}
+    </div>
+  )
+}
 
 export function StyleSidebar({
   captions,
@@ -61,12 +165,22 @@ export function StyleSidebar({
   exportProgress,
   selectedVideoClip,
   selectedAudioClip,
+  selectedTextOverlay,
+  selectedCaptionGroupId,
+  customFonts,
+  savedPresets,
   totalDuration,
   videoClipCount,
   audioClipCount,
   onUpdateVideoClip,
   onUpdateAudioClip,
+  onUpdateTextOverlay,
+  onClearSelectedTextOverlay,
   onCaptionsChange,
+  onHoverPreviewStyle,
+  onSaveCustomPreset,
+  onDeleteSavedPreset,
+  onOpenFontsTab,
   onFramingChange,
   onSilenceChange,
   onExportMp4,
@@ -75,11 +189,131 @@ export function StyleSidebar({
   onExportTxt,
 }: StyleSidebarProps) {
   const [tab, setTab] = useState<'captions' | 'cuts' | 'export'>('captions')
+  const [presetNameDraft, setPresetNameDraft] = useState('')
+  const [showSavePreset, setShowSavePreset] = useState(false)
+
+  const fontOptions = useMemo(() => getAllFontOptions(customFonts), [customFonts])
+
+  const editingTextOverlay = Boolean(selectedTextOverlay)
+  const targetingSingleCaptionBlock =
+    !editingTextOverlay && !captions.applyToAll && Boolean(selectedCaptionGroupId)
+
+  // Active style object being edited right now (either selected Text Overlay, single caption block, or global captions)
+  const activeStyle: TextStyleCore = useMemo(() => {
+    if (selectedTextOverlay) return selectedTextOverlay.style
+    if (targetingSingleCaptionBlock && selectedCaptionGroupId) {
+      return resolveEffectiveCaptionStyle(captions, selectedCaptionGroupId)
+    }
+    return captions
+  }, [selectedTextOverlay, targetingSingleCaptionBlock, selectedCaptionGroupId, captions])
+
+  // Unified updater for any TextStyleCore patch
+  const patchActiveStyle = (
+    patch: Partial<TextStyleCore>,
+    presetId?: CaptionSettings['preset']
+  ) => {
+    if (selectedTextOverlay) {
+      const merged: TextStyleCore = {
+        ...selectedTextOverlay.style,
+        ...patch,
+        stroke: patch.stroke
+          ? { ...selectedTextOverlay.style.stroke, ...patch.stroke }
+          : selectedTextOverlay.style.stroke,
+        background: patch.background
+          ? { ...selectedTextOverlay.style.background, ...patch.background }
+          : selectedTextOverlay.style.background,
+        glow: patch.glow
+          ? { ...selectedTextOverlay.style.glow, ...patch.glow }
+          : selectedTextOverlay.style.glow,
+        shadow: patch.shadow
+          ? { ...selectedTextOverlay.style.shadow, ...patch.shadow }
+          : selectedTextOverlay.style.shadow,
+        curve: patch.curve
+          ? { ...selectedTextOverlay.style.curve, ...patch.curve }
+          : selectedTextOverlay.style.curve,
+      }
+      // Enforce CapCut rule: background & curve are mutually exclusive
+      if (patch.background?.enabled) {
+        merged.curve = { ...merged.curve, enabled: false }
+      }
+      onUpdateTextOverlay(selectedTextOverlay.id, { style: merged })
+      return
+    }
+
+    if (targetingSingleCaptionBlock && selectedCaptionGroupId) {
+      const prevOv = captions.groupOverrides[selectedCaptionGroupId] ?? {}
+      const nextOv: Partial<TextStyleCore> = {
+        ...prevOv,
+        ...patch,
+        stroke: patch.stroke
+          ? { ...activeStyle.stroke, ...patch.stroke }
+          : prevOv.stroke,
+        background: patch.background
+          ? { ...activeStyle.background, ...patch.background }
+          : prevOv.background,
+        glow: patch.glow ? { ...activeStyle.glow, ...patch.glow } : prevOv.glow,
+        shadow: patch.shadow
+          ? { ...activeStyle.shadow, ...patch.shadow }
+          : prevOv.shadow,
+        curve: patch.curve
+          ? { ...activeStyle.curve, ...patch.curve }
+          : prevOv.curve,
+      }
+      if (patch.background?.enabled) {
+        nextOv.curve = { ...activeStyle.curve, enabled: false }
+      }
+      onCaptionsChange({
+        ...captions,
+        enabled: true,
+        groupOverrides: {
+          ...captions.groupOverrides,
+          [selectedCaptionGroupId]: nextOv,
+        },
+      })
+      return
+    }
+
+    const nextCaptions: CaptionSettings = {
+      ...captions,
+      ...patch,
+      enabled: true,
+      preset: presetId ?? captions.preset,
+      uppercase:
+        patch.textCase !== undefined
+          ? patch.textCase === 'upper'
+          : captions.textCase === 'upper',
+      stroke: patch.stroke
+        ? { ...captions.stroke, ...patch.stroke }
+        : captions.stroke,
+      background: patch.background
+        ? { ...captions.background, ...patch.background }
+        : captions.background,
+      glow: patch.glow ? { ...captions.glow, ...patch.glow } : captions.glow,
+      shadow: patch.shadow
+        ? { ...captions.shadow, ...patch.shadow }
+        : captions.shadow,
+      curve: patch.curve
+        ? { ...captions.curve, ...patch.curve }
+        : captions.curve,
+    }
+    if (patch.background?.enabled) {
+      nextCaptions.curve = { ...nextCaptions.curve, enabled: false }
+    }
+    onCaptionsChange(nextCaptions)
+  }
+
+  const handleSavePresetSubmit = () => {
+    const clean = presetNameDraft.trim()
+    if (!clean) return
+    onSaveCustomPreset(clean, structuredClone(activeStyle))
+    setPresetNameDraft('')
+    setShowSavePreset(false)
+  }
 
   return (
     <div className="flex flex-col h-full bg-[#060608] overflow-hidden">
       {/* Sharp Module Header + Tabs */}
-      <div className="border-b border-[#222229] bg-black">
+      <div className="border-b border-[#222229] bg-black shrink-0">
         <div className="px-4 py-2.5 flex items-center justify-between gap-2 border-b border-[#18181F]">
           <div className="flex items-center gap-2.5">
             <span className="font-mono-tech text-[11px] font-bold text-[#7F3AED]">
@@ -96,7 +330,11 @@ export function StyleSidebar({
 
         <div className="grid grid-cols-3">
           {[
-            { id: 'captions' as const, label: 'Captions', icon: Sparkles },
+            {
+              id: 'captions' as const,
+              label: editingTextOverlay ? 'Text' : 'Captions',
+              icon: editingTextOverlay ? Type : Sparkles,
+            },
             { id: 'cuts' as const, label: 'Clip & Cuts', icon: Sliders },
             { id: 'export' as const, label: 'Export', icon: Download },
           ].map((item) => (
@@ -118,170 +356,1205 @@ export function StyleSidebar({
       </div>
 
       {/* Tab Body */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+      <div className="flex-1 overflow-y-auto p-3 space-y-3">
         {tab === 'captions' && (
           <>
-            <div className="flex items-center justify-between border border-[#222229] bg-black px-3 py-2">
-              <span className="font-mono-tech text-[11px] uppercase font-bold text-white">
-                Burned-In Captions
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  onCaptionsChange({ ...captions, enabled: !captions.enabled })
-                }
-                className={`w-10 h-5 transition-colors p-0.5 cursor-pointer ${
-                  captions.enabled ? 'bg-[#C6FF34]' : 'bg-[#27272e]'
-                }`}
-              >
-                <div
-                  className={`w-4 h-4 transition-transform ${
-                    captions.enabled
-                      ? 'translate-x-5 bg-black'
-                      : 'translate-x-0 bg-zinc-400'
-                  }`}
+            {/* Context Banner: Text Overlay vs Auto Captions */}
+            {selectedTextOverlay ? (
+              <div className="border border-[#C6FF34] bg-[#C6FF34]/10 p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-tech text-[10px] font-bold uppercase text-[#C6FF34] inline-flex items-center gap-1">
+                    <Type className="w-3 h-3" />
+                    Editing Text Layer
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onClearSelectedTextOverlay}
+                    className="font-mono-tech text-[9px] uppercase text-zinc-300 hover:text-white underline cursor-pointer"
+                  >
+                    Edit Captions
+                  </button>
+                </div>
+                <textarea
+                  rows={2}
+                  value={selectedTextOverlay.text}
+                  onChange={(e) =>
+                    onUpdateTextOverlay(selectedTextOverlay.id, {
+                      text: e.target.value,
+                    })
+                  }
+                  className="w-full bg-black border border-[#2A2A34] focus:border-[#C6FF34] px-2 py-1.5 text-xs text-white focus:outline-none resize-none"
+                  placeholder="Enter overlay text..."
                 />
-              </button>
-            </div>
+              </div>
+            ) : (
+              <div className="border border-[#222229] bg-black px-2.5 py-2 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono-tech text-[11px] uppercase font-bold text-white">
+                    Burned-In Captions
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onCaptionsChange({ ...captions, enabled: !captions.enabled })
+                    }
+                    className={`w-9 h-4.5 transition-colors p-0.5 cursor-pointer ${
+                      captions.enabled ? 'bg-[#C6FF34]' : 'bg-[#27272e]'
+                    }`}
+                  >
+                    <div
+                      className={`w-3.5 h-3.5 transition-transform ${
+                        captions.enabled
+                          ? 'translate-x-4.5 bg-black'
+                          : 'translate-x-0 bg-zinc-400'
+                      }`}
+                    />
+                  </button>
+                </div>
 
+                {/* CapCut-style Apply To All Toggle */}
+                <div className="flex items-center justify-between pt-1.5 border-t border-[#18181F]">
+                  <label className="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={captions.applyToAll}
+                      onChange={(e) =>
+                        onCaptionsChange({
+                          ...captions,
+                          applyToAll: e.target.checked,
+                        })
+                      }
+                      className="accent-[#C6FF34] w-3.5 h-3.5"
+                    />
+                    <span>Apply to all captions</span>
+                  </label>
+                  {!captions.applyToAll && (
+                    <span className="font-mono-tech text-[9px] uppercase px-1.5 py-0.5 bg-[#7F3AED]/30 text-[#e9d5ff]">
+                      {selectedCaptionGroupId ? 'Selected Block' : 'Pick Block'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Visual "Aa" Hover-Animated Style Swatches */}
             <div className="space-y-1.5">
-              <label className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-zinc-400">
-                Caption Presets
-              </label>
-              <div className="grid grid-cols-2 gap-1.5">
-                {CAPTION_PRESETS.map((p) => {
-                  const active = captions.preset === p.id
+              <div className="flex items-center justify-between">
+                <label className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-zinc-400">
+                  Preset Styles (Aa)
+                </label>
+                <span className="font-mono-tech text-[9px] text-zinc-500">
+                  Hover for live preview
+                </span>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5">
+                {VISUAL_CAPTION_PRESETS.map((p) => {
+                  const active = !editingTextOverlay && captions.preset === p.id
+                  const animMeta = CAPTION_ANIMATIONS.find(
+                    (a) => a.id === p.style.animation
+                  )
+                  const bgPill = p.style.background.enabled
                   return (
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() =>
-                        onCaptionsChange({
-                          ...captions,
-                          enabled: true,
-                          preset: p.id,
-                          activeColor: p.defaultActiveColor,
-                          uppercase: p.defaultUppercase,
-                        })
-                      }
-                      className={`p-2 text-left border transition-colors bg-black cursor-pointer ${
+                      title={`${p.name} — ${p.tagline}`}
+                      onMouseEnter={() => onHoverPreviewStyle(p.style)}
+                      onMouseLeave={() => onHoverPreviewStyle(null)}
+                      onClick={() => {
+                        onHoverPreviewStyle(null)
+                        patchActiveStyle(
+                          {
+                            ...p.style,
+                            positionX: activeStyle.positionX,
+                            positionY: activeStyle.positionY,
+                          },
+                          p.id
+                        )
+                      }}
+                      className={`group sc-hover-card h-12 border flex flex-col items-center justify-center relative overflow-hidden transition-colors cursor-pointer ${
                         active
-                          ? 'border-[#C6FF34] bg-[#C6FF34]/10'
+                          ? 'border-[#C6FF34] ring-1 ring-[#C6FF34]'
+                          : 'border-[#262630] hover:border-[#C6FF34]'
+                      }`}
+                      style={{ background: p.swatchBg }}
+                    >
+                      <span
+                        className={`sc-hover-anim ${animMeta?.hoverClass ?? ''} text-base leading-none px-1.5 py-0.5`}
+                        style={{
+                          fontFamily: p.style.fontFamily,
+                          fontWeight:
+                            p.style.fontWeight === 'black'
+                              ? 900
+                              : p.style.fontWeight === 'bold'
+                              ? 700
+                              : 400,
+                          fontStyle: p.style.italic ? 'italic' : 'normal',
+                          color:
+                            p.style.animation === 'karaoke-pill'
+                              ? '#090A0F'
+                              : p.style.activeColor,
+                          backgroundColor:
+                            p.style.animation === 'karaoke-pill'
+                              ? p.style.activeColor
+                              : bgPill
+                              ? p.style.background.color
+                              : 'transparent',
+                          borderRadius:
+                            p.style.animation === 'karaoke-pill' || bgPill
+                              ? '4px'
+                              : undefined,
+                          textShadow: p.style.glow.enabled
+                            ? `0 0 8px ${p.style.glow.color}`
+                            : p.style.stroke.enabled
+                            ? `1px 1px 0 ${p.style.stroke.color}, -1px -1px 0 ${p.style.stroke.color}, 1px -1px 0 ${p.style.stroke.color}, -1px 1px 0 ${p.style.stroke.color}`
+                            : '0 2px 4px rgba(0,0,0,0.85)',
+                        }}
+                      >
+                        Aa
+                      </span>
+                      <span className="font-mono-tech text-[7px] uppercase text-zinc-400 mt-0.5 truncate max-w-[92%]">
+                        {p.name.split(' ')[0]}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {/* Saved User Presets */}
+              {savedPresets.length > 0 && (
+                <div className="pt-1.5 space-y-1">
+                  <div className="font-mono-tech text-[9px] uppercase tracking-wider text-[#C6FF34]">
+                    Saved Presets ({savedPresets.length})
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {savedPresets.map((sp) => (
+                      <div
+                        key={sp.id}
+                        className="inline-flex items-center border border-[#2A2A34] bg-black hover:border-[#C6FF34]"
+                      >
+                        <button
+                          type="button"
+                          onMouseEnter={() => onHoverPreviewStyle(sp.style)}
+                          onMouseLeave={() => onHoverPreviewStyle(null)}
+                          onClick={() => {
+                            onHoverPreviewStyle(null)
+                            patchActiveStyle(sp.style)
+                          }}
+                          className="px-2 py-1 font-mono-tech text-[10px] text-white cursor-pointer"
+                        >
+                          {sp.name}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteSavedPreset(sp.id)}
+                          title="Remove saved preset"
+                          className="pr-1.5 text-zinc-500 hover:text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Hover-Animated Caption Animation Selector */}
+            <CollapsibleSection
+              title="Animation"
+              badge={activeStyle.animation}
+              defaultOpen
+            >
+              <div className="grid grid-cols-3 gap-1.5">
+                {CAPTION_ANIMATIONS.map((anim) => {
+                  const active = activeStyle.animation === anim.id
+                  return (
+                    <button
+                      key={anim.id}
+                      type="button"
+                      title={anim.tagline}
+                      onMouseEnter={() =>
+                        onHoverPreviewStyle({ ...activeStyle, animation: anim.id })
+                      }
+                      onMouseLeave={() => onHoverPreviewStyle(null)}
+                      onClick={() => {
+                        onHoverPreviewStyle(null)
+                        patchActiveStyle({ animation: anim.id })
+                      }}
+                      className={`group sc-hover-card p-1.5 border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
+                        active
+                          ? 'border-[#C6FF34] bg-[#C6FF34]/12'
                           : 'border-[#222229] hover:border-[#7F3AED]'
                       }`}
                     >
-                      <div className="font-display text-[11px] font-bold uppercase text-white">
-                        {p.name}
+                      <div className="h-5 flex items-center justify-center">
+                        <span
+                          className={`sc-hover-anim ${anim.hoverClass} font-display text-[11px] font-bold uppercase ${
+                            anim.id === 'karaoke-pill'
+                              ? 'px-1.5 py-0.2 bg-[#C6FF34] text-black rounded-sm'
+                              : anim.id === 'glow-pulse'
+                              ? 'text-[#22D3EE]'
+                              : 'text-white'
+                          }`}
+                        >
+                          Aa
+                        </span>
                       </div>
-                      <div className="text-[10px] text-zinc-400 mt-0.5 leading-tight">
-                        {p.tagline}
+                      <div className="font-mono-tech text-[8px] uppercase text-zinc-400 truncate mt-0.5">
+                        {anim.name}
                       </div>
                     </button>
                   )
                 })}
               </div>
-            </div>
+            </CollapsibleSection>
 
-            <div className="space-y-1.5">
-              <label className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-zinc-400">
-                Active Word Highlight
-              </label>
-              <div className="flex items-center gap-2">
-                {COLOR_SWATCHES.map((hex) => (
+            {/* Basic Typography */}
+            <CollapsibleSection title="Basic Typography" defaultOpen>
+              {/* Font selector + Upload Font shortcut */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono-tech text-[10px] uppercase text-zinc-400">
+                    Font
+                  </span>
                   <button
-                    key={hex}
                     type="button"
-                    onClick={() => onCaptionsChange({ ...captions, activeColor: hex })}
-                    className={`w-6 h-6 border transition-transform cursor-pointer ${
-                      captions.activeColor === hex
-                        ? 'scale-110 border-white ring-2 ring-[#7F3AED]'
-                        : 'border-[#2E2E38] hover:scale-105'
-                    }`}
-                    style={{ backgroundColor: hex }}
-                  />
-                ))}
+                    onClick={onOpenFontsTab}
+                    className="font-mono-tech text-[9px] uppercase text-[#C6FF34] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Upload className="w-2.5 h-2.5" />
+                    Preview / Upload
+                  </button>
+                </div>
+                <select
+                  value={activeStyle.fontFamily}
+                  onChange={(e) =>
+                    patchActiveStyle({ fontFamily: e.target.value })
+                  }
+                  className="w-full bg-[#0A0A0E] border border-[#2A2A34] px-2 py-1.5 text-xs text-white focus:outline-none focus:border-[#C6FF34]"
+                  style={{ fontFamily: activeStyle.fontFamily }}
+                >
+                  {fontOptions.map((f) => (
+                    <option key={f.id} value={f.family}>
+                      {f.name} ({f.category})
+                    </option>
+                  ))}
+                </select>
               </div>
-            </div>
 
-            <div className="space-y-3">
+              {/* Font Size */}
               <div>
-                <div className="flex justify-between font-mono-tech text-[11px] mb-1">
-                  <span className="text-zinc-300 uppercase">Size</span>
-                  <span className="text-[#C6FF34]">{captions.fontSize}%</span>
+                <div className="flex justify-between font-mono-tech text-[10px] mb-1">
+                  <span className="text-zinc-400 uppercase">Font Size</span>
+                  <span className="text-[#C6FF34]">{activeStyle.fontSize}%</span>
                 </div>
                 <input
                   type="range"
-                  min={60}
-                  max={150}
-                  value={captions.fontSize}
+                  min={50}
+                  max={175}
+                  value={activeStyle.fontSize}
                   onChange={(e) =>
-                    onCaptionsChange({ ...captions, fontSize: Number(e.target.value) })
+                    patchActiveStyle({ fontSize: Number(e.target.value) })
                   }
                   className="w-full"
                 />
               </div>
 
+              {/* Pattern (B / I / U) + Case (Aa / TT / tt / Tt) */}
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <span className="font-mono-tech text-[9px] uppercase text-zinc-400 block">
+                    Style
+                  </span>
+                  <div className="grid grid-cols-3 border border-[#262630] bg-[#0A0A0E]">
+                    <button
+                      type="button"
+                      title="Toggle Bold / Black"
+                      onClick={() =>
+                        patchActiveStyle({
+                          fontWeight:
+                            activeStyle.fontWeight === 'normal'
+                              ? 'black'
+                              : 'normal',
+                        })
+                      }
+                      className={`py-1.5 flex items-center justify-center cursor-pointer ${
+                        activeStyle.fontWeight !== 'normal'
+                          ? 'bg-[#C6FF34] text-black'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      <Bold className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Italic"
+                      onClick={() =>
+                        patchActiveStyle({ italic: !activeStyle.italic })
+                      }
+                      className={`py-1.5 flex items-center justify-center cursor-pointer border-x border-[#222229] ${
+                        activeStyle.italic
+                          ? 'bg-[#C6FF34] text-black'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      <Italic className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Underline"
+                      onClick={() =>
+                        patchActiveStyle({ underline: !activeStyle.underline })
+                      }
+                      className={`py-1.5 flex items-center justify-center cursor-pointer ${
+                        activeStyle.underline
+                          ? 'bg-[#C6FF34] text-black'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      <Underline className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="font-mono-tech text-[9px] uppercase text-zinc-400 block">
+                    Case
+                  </span>
+                  <div className="grid grid-cols-4 border border-[#262630] bg-[#0A0A0E]">
+                    {(
+                      [
+                        { id: 'none', label: 'Aa', title: 'As typed' },
+                        { id: 'upper', label: 'TT', title: 'ALL CAPS' },
+                        { id: 'lower', label: 'tt', title: 'lowercase' },
+                        { id: 'title', label: 'Tt', title: 'Title Case' },
+                      ] as { id: TextCaseMode; label: string; title: string }[]
+                    ).map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        title={c.title}
+                        onClick={() => patchActiveStyle({ textCase: c.id })}
+                        className={`py-1.5 font-mono-tech text-[10px] font-bold cursor-pointer ${
+                          activeStyle.textCase === c.id
+                            ? 'bg-[#C6FF34] text-black'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {c.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Character & Line Spacing */}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Char Space</span>
+                    <span className="text-[#C6FF34]">
+                      {activeStyle.letterSpacing}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-4}
+                    max={18}
+                    step={0.5}
+                    value={activeStyle.letterSpacing}
+                    onChange={(e) =>
+                      patchActiveStyle({ letterSpacing: Number(e.target.value) })
+                    }
+                    className="w-full"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Line Space</span>
+                    <span className="text-[#C6FF34]">
+                      {activeStyle.lineHeight.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.9}
+                    max={2.0}
+                    step={0.05}
+                    value={activeStyle.lineHeight}
+                    onChange={(e) =>
+                      patchActiveStyle({ lineHeight: Number(e.target.value) })
+                    }
+                    className="w-full"
+                  />
+                </div>
+              </div>
+
+              {/* Alignment */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono-tech text-[10px] uppercase text-zinc-400">
+                  Alignment
+                </span>
+                <div className="grid grid-cols-3 border border-[#262630] bg-[#0A0A0E] w-28">
+                  {(
+                    [
+                      { id: 'left', icon: AlignLeft },
+                      { id: 'center', icon: AlignCenter },
+                      { id: 'right', icon: AlignRight },
+                    ] as { id: TextAlignMode; icon: typeof AlignLeft }[]
+                  ).map((al) => (
+                    <button
+                      key={al.id}
+                      type="button"
+                      onClick={() => patchActiveStyle({ textAlign: al.id })}
+                      className={`py-1 flex items-center justify-center cursor-pointer ${
+                        activeStyle.textAlign === al.id
+                          ? 'bg-[#C6FF34] text-black'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      <al.icon className="w-3.5 h-3.5" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Colors: Base Text + Active Word Highlight */}
+              <div className="space-y-1.5 pt-1 border-t border-[#18181F]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-tech text-[10px] uppercase text-zinc-400">
+                    Text Color
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="color"
+                      value={activeStyle.color}
+                      onChange={(e) =>
+                        patchActiveStyle({ color: e.target.value })
+                      }
+                      className="w-6 h-6 bg-transparent border border-[#333340] cursor-pointer"
+                    />
+                    <span className="font-mono-tech text-[10px] text-zinc-300 uppercase">
+                      {activeStyle.color}
+                    </span>
+                  </div>
+                </div>
+
+                {!editingTextOverlay && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono-tech text-[10px] uppercase text-zinc-400">
+                        Active Word
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="color"
+                          value={activeStyle.activeColor}
+                          onChange={(e) =>
+                            patchActiveStyle({ activeColor: e.target.value })
+                          }
+                          className="w-6 h-6 bg-transparent border border-[#333340] cursor-pointer"
+                        />
+                        <span className="font-mono-tech text-[10px] text-[#C6FF34] uppercase">
+                          {activeStyle.activeColor}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {COLOR_SWATCHES.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => patchActiveStyle({ activeColor: hex })}
+                          className={`w-5 h-5 border transition-transform cursor-pointer ${
+                            activeStyle.activeColor.toUpperCase() === hex
+                              ? 'scale-110 border-white ring-1 ring-[#7F3AED]'
+                              : 'border-[#2E2E38] hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {!editingTextOverlay && (
+                <div className="space-y-2 pt-1.5 border-t border-[#18181F]">
+                  <div>
+                    <div className="flex justify-between font-mono-tech text-[10px] mb-1">
+                      <span className="text-zinc-400 uppercase">Words / Line</span>
+                      <span className="text-[#C6FF34]">
+                        {captions.wordsPerLine}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={6}
+                      value={captions.wordsPerLine}
+                      onChange={(e) =>
+                        onCaptionsChange({
+                          ...captions,
+                          wordsPerLine: Number(e.target.value),
+                        })
+                      }
+                      className="w-full"
+                    />
+                  </div>
+                  <label className="flex items-center justify-between text-[11px] text-zinc-200 cursor-pointer">
+                    <span>Auto Keyword Emojis</span>
+                    <input
+                      type="checkbox"
+                      checked={captions.showEmojis}
+                      onChange={(e) =>
+                        onCaptionsChange({
+                          ...captions,
+                          showEmojis: e.target.checked,
+                        })
+                      }
+                      className="accent-[#C6FF34] w-3.5 h-3.5"
+                    />
+                  </label>
+                </div>
+              )}
+            </CollapsibleSection>
+
+            {/* Position, Rotation & Opacity */}
+            <CollapsibleSection
+              title="Transform & Blend"
+              badge={`${Math.round(activeStyle.positionX)}%, ${Math.round(activeStyle.positionY)}%`}
+            >
+              <div className="text-[10px] text-zinc-400">
+                Tip: Drag directly on the video preview to reposition.
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Pos X</span>
+                    <span className="text-[#C6FF34]">
+                      {Math.round(activeStyle.positionX)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={90}
+                    value={activeStyle.positionX}
+                    onChange={(e) =>
+                      patchActiveStyle({ positionX: Number(e.target.value) })
+                    }
+                    className="w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Pos Y</span>
+                    <span className="text-[#C6FF34]">
+                      {Math.round(activeStyle.positionY)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={90}
+                    value={activeStyle.positionY}
+                    onChange={(e) =>
+                      patchActiveStyle({ positionY: Number(e.target.value) })
+                    }
+                    className="w-full"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1">
+                {[
+                  { label: 'Top', patch: { positionX: 50, positionY: 18 } },
+                  { label: 'Center', patch: { positionX: 50, positionY: 50 } },
+                  { label: 'Bottom', patch: { positionX: 50, positionY: 80 } },
+                  { label: 'Reset°', patch: { rotation: 0 } },
+                ].map((snap) => (
+                  <button
+                    key={snap.label}
+                    type="button"
+                    onClick={() => patchActiveStyle(snap.patch)}
+                    className="py-1 border border-[#262630] bg-[#0A0A0E] hover:border-[#C6FF34] font-mono-tech text-[9px] uppercase text-zinc-300 cursor-pointer"
+                  >
+                    {snap.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Rotation</span>
+                    <span className="text-[#C6FF34]">{activeStyle.rotation}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-180}
+                    max={180}
+                    value={activeStyle.rotation}
+                    onChange={(e) =>
+                      patchActiveStyle({ rotation: Number(e.target.value) })
+                    }
+                    className="w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Opacity</span>
+                    <span className="text-[#C6FF34]">{activeStyle.opacity}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    value={activeStyle.opacity}
+                    onChange={(e) =>
+                      patchActiveStyle({ opacity: Number(e.target.value) })
+                    }
+                    className="w-full"
+                  />
+                </div>
+              </div>
+            </CollapsibleSection>
+
+            {/* Stroke */}
+            <CollapsibleSection
+              title="Stroke"
+              enabled={activeStyle.stroke.enabled}
+              onToggle={(enabled) =>
+                patchActiveStyle({
+                  stroke: { ...activeStyle.stroke, enabled },
+                })
+              }
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono-tech text-[10px] uppercase text-zinc-400">
+                  Color
+                </span>
+                <input
+                  type="color"
+                  value={activeStyle.stroke.color}
+                  onChange={(e) =>
+                    patchActiveStyle({
+                      stroke: {
+                        ...activeStyle.stroke,
+                        enabled: true,
+                        color: e.target.value,
+                      },
+                    })
+                  }
+                  className="w-6 h-6 bg-transparent border border-[#333340] cursor-pointer"
+                />
+              </div>
               <div>
-                <div className="flex justify-between font-mono-tech text-[11px] mb-1">
-                  <span className="text-zinc-300 uppercase">Words / Line</span>
-                  <span className="text-[#C6FF34]">{captions.wordsPerLine}</span>
+                <div className="flex justify-between font-mono-tech text-[10px] mb-1">
+                  <span className="text-zinc-400 uppercase">Thickness</span>
+                  <span className="text-[#C6FF34]">
+                    {activeStyle.stroke.width}
+                  </span>
                 </div>
                 <input
                   type="range"
-                  min={1}
-                  max={5}
-                  value={captions.wordsPerLine}
+                  min={0}
+                  max={24}
+                  value={activeStyle.stroke.width}
                   onChange={(e) =>
-                    onCaptionsChange({
-                      ...captions,
-                      wordsPerLine: Number(e.target.value),
+                    patchActiveStyle({
+                      stroke: {
+                        ...activeStyle.stroke,
+                        enabled: true,
+                        width: Number(e.target.value),
+                      },
                     })
                   }
                   className="w-full"
                 />
               </div>
+            </CollapsibleSection>
 
-              <div>
-                <div className="flex justify-between font-mono-tech text-[11px] mb-1">
-                  <span className="text-zinc-300 uppercase">Y-Position</span>
-                  <span className="text-[#C6FF34]">{captions.positionY}%</span>
-                </div>
+            {/* Background (Box / Pill + Radius + Padding + Offset) */}
+            <CollapsibleSection
+              title="Background"
+              enabled={activeStyle.background.enabled}
+              onToggle={(enabled) =>
+                patchActiveStyle({
+                  background: { ...activeStyle.background, enabled },
+                })
+              }
+            >
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['pill', 'box'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() =>
+                      patchActiveStyle({
+                        background: {
+                          ...activeStyle.background,
+                          enabled: true,
+                          mode,
+                        },
+                      })
+                    }
+                    className={`py-1 border font-mono-tech text-[10px] uppercase cursor-pointer ${
+                      activeStyle.background.mode === mode
+                        ? 'border-[#C6FF34] bg-[#C6FF34]/15 text-[#C6FF34]'
+                        : 'border-[#262630] bg-[#0A0A0E] text-zinc-400'
+                    }`}
+                  >
+                    {mode === 'pill' ? 'Per-Line Pill' : 'Full Box'}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono-tech text-[10px] uppercase text-zinc-400">
+                  Color
+                </span>
                 <input
-                  type="range"
-                  min={18}
-                  max={88}
-                  value={captions.positionY}
+                  type="color"
+                  value={activeStyle.background.color}
                   onChange={(e) =>
-                    onCaptionsChange({ ...captions, positionY: Number(e.target.value) })
+                    patchActiveStyle({
+                      background: {
+                        ...activeStyle.background,
+                        enabled: true,
+                        color: e.target.value,
+                      },
+                    })
                   }
-                  className="w-full"
+                  className="w-6 h-6 bg-transparent border border-[#333340] cursor-pointer"
                 />
               </div>
-            </div>
 
-            <div className="space-y-2 pt-2 border-t border-[#222229]">
-              <label className="flex items-center justify-between text-xs text-zinc-200 cursor-pointer">
-                <span>ALL CAPS Text</span>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Opacity</span>
+                    <span className="text-[#C6FF34]">
+                      {activeStyle.background.opacity}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    value={activeStyle.background.opacity}
+                    onChange={(e) =>
+                      patchActiveStyle({
+                        background: {
+                          ...activeStyle.background,
+                          enabled: true,
+                          opacity: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Radius</span>
+                    <span className="text-[#C6FF34]">
+                      {activeStyle.background.radius}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={44}
+                    value={activeStyle.background.radius}
+                    onChange={(e) =>
+                      patchActiveStyle({
+                        background: {
+                          ...activeStyle.background,
+                          enabled: true,
+                          radius: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Width Pad</span>
+                    <span className="text-[#C6FF34]">
+                      {activeStyle.background.padX}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={4}
+                    max={48}
+                    value={activeStyle.background.padX}
+                    onChange={(e) =>
+                      patchActiveStyle({
+                        background: {
+                          ...activeStyle.background,
+                          enabled: true,
+                          padX: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Height Pad</span>
+                    <span className="text-[#C6FF34]">
+                      {activeStyle.background.padY}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={2}
+                    max={32}
+                    value={activeStyle.background.padY}
+                    onChange={(e) =>
+                      patchActiveStyle({
+                        background: {
+                          ...activeStyle.background,
+                          enabled: true,
+                          padY: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+              </div>
+            </CollapsibleSection>
+
+            {/* Glow */}
+            <CollapsibleSection
+              title="Glow"
+              enabled={activeStyle.glow.enabled}
+              onToggle={(enabled) =>
+                patchActiveStyle({
+                  glow: { ...activeStyle.glow, enabled },
+                })
+              }
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono-tech text-[10px] uppercase text-zinc-400">
+                  Color
+                </span>
                 <input
-                  type="checkbox"
-                  checked={captions.uppercase}
+                  type="color"
+                  value={activeStyle.glow.color}
                   onChange={(e) =>
-                    onCaptionsChange({ ...captions, uppercase: e.target.checked })
+                    patchActiveStyle({
+                      glow: {
+                        ...activeStyle.glow,
+                        enabled: true,
+                        color: e.target.value,
+                      },
+                    })
                   }
-                  className="accent-[#C6FF34] w-4 h-4"
+                  className="w-6 h-6 bg-transparent border border-[#333340] cursor-pointer"
                 />
-              </label>
-              <label className="flex items-center justify-between text-xs text-zinc-200 cursor-pointer">
-                <span>Auto Keyword Emojis</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Intensity</span>
+                    <span className="text-[#C6FF34]">
+                      {activeStyle.glow.intensity}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={activeStyle.glow.intensity}
+                    onChange={(e) =>
+                      patchActiveStyle({
+                        glow: {
+                          ...activeStyle.glow,
+                          enabled: true,
+                          intensity: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Range</span>
+                    <span className="text-[#C6FF34]">
+                      {activeStyle.glow.range}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={4}
+                    max={60}
+                    value={activeStyle.glow.range}
+                    onChange={(e) =>
+                      patchActiveStyle({
+                        glow: {
+                          ...activeStyle.glow,
+                          enabled: true,
+                          range: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+              </div>
+            </CollapsibleSection>
+
+            {/* Drop Shadow */}
+            <CollapsibleSection
+              title="Shadow"
+              enabled={activeStyle.shadow.enabled}
+              onToggle={(enabled) =>
+                patchActiveStyle({
+                  shadow: { ...activeStyle.shadow, enabled },
+                })
+              }
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono-tech text-[10px] uppercase text-zinc-400">
+                  Color
+                </span>
                 <input
-                  type="checkbox"
-                  checked={captions.showEmojis}
+                  type="color"
+                  value={activeStyle.shadow.color}
                   onChange={(e) =>
-                    onCaptionsChange({ ...captions, showEmojis: e.target.checked })
+                    patchActiveStyle({
+                      shadow: {
+                        ...activeStyle.shadow,
+                        enabled: true,
+                        color: e.target.value,
+                      },
+                    })
                   }
-                  className="accent-[#C6FF34] w-4 h-4"
+                  className="w-6 h-6 bg-transparent border border-[#333340] cursor-pointer"
                 />
-              </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Opacity</span>
+                    <span className="text-[#C6FF34]">
+                      {activeStyle.shadow.opacity}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={activeStyle.shadow.opacity}
+                    onChange={(e) =>
+                      patchActiveStyle({
+                        shadow: {
+                          ...activeStyle.shadow,
+                          enabled: true,
+                          opacity: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Blur</span>
+                    <span className="text-[#C6FF34]">
+                      {activeStyle.shadow.blur}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={40}
+                    value={activeStyle.shadow.blur}
+                    onChange={(e) =>
+                      patchActiveStyle({
+                        shadow: {
+                          ...activeStyle.shadow,
+                          enabled: true,
+                          blur: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Distance</span>
+                    <span className="text-[#C6FF34]">
+                      {activeStyle.shadow.distance}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={30}
+                    value={activeStyle.shadow.distance}
+                    onChange={(e) =>
+                      patchActiveStyle({
+                        shadow: {
+                          ...activeStyle.shadow,
+                          enabled: true,
+                          distance: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[9px] mb-1">
+                    <span className="text-zinc-400 uppercase">Angle</span>
+                    <span className="text-[#C6FF34]">
+                      {activeStyle.shadow.angle}°
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-180}
+                    max={180}
+                    value={activeStyle.shadow.angle}
+                    onChange={(e) =>
+                      patchActiveStyle({
+                        shadow: {
+                          ...activeStyle.shadow,
+                          enabled: true,
+                          angle: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+              </div>
+            </CollapsibleSection>
+
+            {/* Curved / Arc Text */}
+            <CollapsibleSection
+              title="Curve (Arc Text)"
+              enabled={activeStyle.curve.enabled && !activeStyle.background.enabled}
+              onToggle={(enabled) => {
+                if (activeStyle.background.enabled && enabled) {
+                  patchActiveStyle({
+                    background: { ...activeStyle.background, enabled: false },
+                    curve: {
+                      enabled: true,
+                      strength:
+                        Math.abs(activeStyle.curve.strength) < 5
+                          ? 35
+                          : activeStyle.curve.strength,
+                    },
+                  })
+                } else {
+                  patchActiveStyle({
+                    curve: {
+                      enabled,
+                      strength:
+                        enabled && Math.abs(activeStyle.curve.strength) < 5
+                          ? 35
+                          : activeStyle.curve.strength,
+                    },
+                  })
+                }
+              }}
+            >
+              {activeStyle.background.enabled ? (
+                <div className="text-[11px] text-amber-300 leading-snug">
+                  Text with Background cannot be curved. Toggle Curve on to
+                  auto-disable Background.
+                </div>
+              ) : (
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[10px] mb-1">
+                    <span className="text-zinc-400 uppercase">Arc Strength</span>
+                    <span className="text-[#C6FF34]">
+                      {activeStyle.curve.strength > 0 ? '+' : ''}
+                      {activeStyle.curve.strength}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-100}
+                    max={100}
+                    value={activeStyle.curve.strength}
+                    onChange={(e) =>
+                      patchActiveStyle({
+                        curve: {
+                          enabled: true,
+                          strength: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+              )}
+            </CollapsibleSection>
+
+            {/* Save Custom Preset Footer */}
+            <div className="pt-1">
+              {showSavePreset ? (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={presetNameDraft}
+                    onChange={(e) => setPresetNameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleSavePresetSubmit()
+                      if (e.key === 'Escape') setShowSavePreset(false)
+                    }}
+                    placeholder="Preset name..."
+                    className="flex-1 bg-black border border-[#C6FF34] px-2 py-1.5 text-xs text-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSavePresetSubmit}
+                    className="px-2.5 py-1.5 bg-[#C6FF34] text-black font-mono-tech text-[10px] font-bold uppercase cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowSavePreset(true)}
+                    className="flex-1 py-2 px-3 border border-[#2A2A34] hover:border-[#C6FF34] bg-black font-mono-tech text-[10px] font-bold uppercase text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5 text-[#C6FF34]" />
+                    Save as Preset
+                  </button>
+                  {!editingTextOverlay &&
+                    Object.keys(captions.groupOverrides).length > 0 && (
+                      <button
+                        type="button"
+                        title="Clear all per-block overrides"
+                        onClick={() =>
+                          onCaptionsChange({ ...captions, groupOverrides: {} })
+                        }
+                        className="p-2 border border-[#2A2A34] hover:border-white text-zinc-400 hover:text-white cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                </div>
+              )}
             </div>
           </>
         )}
@@ -392,7 +1665,9 @@ export function StyleSidebar({
               </div>
             ) : (
               <div className="border border-[#1E1E26] bg-black p-3 font-mono-tech text-[10px] text-zinc-400 space-y-1">
-                <div className="text-white font-bold uppercase">Timeline Details</div>
+                <div className="text-white font-bold uppercase">
+                  Timeline Details
+                </div>
                 <div>DURATION: {formatTime(totalDuration)}</div>
                 <div>ASPECT: {framing.aspectRatio.toUpperCase()}</div>
                 <div>FPS: 30.00</div>
@@ -415,7 +1690,10 @@ export function StyleSidebar({
                   max={-18}
                   value={silence.thresholdDb}
                   onChange={(e) =>
-                    onSilenceChange({ ...silence, thresholdDb: Number(e.target.value) })
+                    onSilenceChange({
+                      ...silence,
+                      thresholdDb: Number(e.target.value),
+                    })
                   }
                   className="w-full"
                 />
@@ -456,7 +1734,10 @@ export function StyleSidebar({
                   step={10}
                   value={silence.paddingMs}
                   onChange={(e) =>
-                    onSilenceChange({ ...silence, paddingMs: Number(e.target.value) })
+                    onSilenceChange({
+                      ...silence,
+                      paddingMs: Number(e.target.value),
+                    })
                   }
                   className="w-full"
                 />
@@ -487,7 +1768,9 @@ export function StyleSidebar({
 
               <label className="flex items-center justify-between text-xs text-zinc-200 cursor-pointer">
                 <div>
-                  <div className="font-semibold text-white">Auto Punch-In Zoom</div>
+                  <div className="font-semibold text-white">
+                    Auto Punch-In Zoom
+                  </div>
                   <div className="text-[10px] text-zinc-400">
                     Alternating subtle zoom on cuts
                   </div>
@@ -496,7 +1779,10 @@ export function StyleSidebar({
                   type="checkbox"
                   checked={framing.autoPunchZoom}
                   onChange={(e) =>
-                    onFramingChange({ ...framing, autoPunchZoom: e.target.checked })
+                    onFramingChange({
+                      ...framing,
+                      autoPunchZoom: e.target.checked,
+                    })
                   }
                   className="accent-[#C6FF34] w-4 h-4"
                 />
@@ -537,8 +1823,9 @@ export function StyleSidebar({
                 Local Render • Zero Watermarks
               </div>
               <p className="text-[11px] text-zinc-300 leading-relaxed">
-                Encoded locally via Mediabunny (H.264 + AAC) with cut micro-fades and
-                layered audio track mixing.
+                Encoded locally via Mediabunny (H.264 + AAC) with styled
+                captions, text overlays, cut micro-fades, and layered audio
+                mixing.
               </p>
             </div>
 

@@ -6,6 +6,7 @@ import {
   Loader2,
   Music,
   Scissors,
+  Type,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AudioBinPanel } from './components/AudioBinPanel'
@@ -14,15 +15,18 @@ import { MediaBinPanel } from './components/MediaBinPanel'
 import { MultiTrackTimeline } from './components/MultiTrackTimeline'
 import { ResizeHandle } from './components/ResizeHandle'
 import { StyleSidebar } from './components/StyleSidebar'
+import { TextStudioPanel } from './components/TextStudioPanel'
 import { TranscriptEditor } from './components/TranscriptEditor'
 import { VideoPreview } from './components/VideoPreview'
 import { analyzeMediaAudio, detectSilences } from './engine/audioAnalyzer'
+import { buildCaptionGroups } from './engine/captionRenderer'
 import {
   exportCleanTranscript,
   exportEditedMp4,
   exportEditedSrt,
   exportFcpxml,
 } from './engine/exporters'
+import { loadCustomFontFile } from './engine/fontManager'
 import { inferMediaKind, probeVideoFile } from './engine/mediaLoader'
 import {
   clipSourceToEditedTime,
@@ -36,6 +40,13 @@ import {
 } from './engine/multiTrack'
 import { parseSubtitleFile } from './engine/srtParser'
 import {
+  createDefaultCaptionSettings,
+  createTextOverlayFromTemplate,
+  loadSavedPresets,
+  persistSavedPresets,
+  type TextOverlayTemplate,
+} from './engine/textPresets'
+import {
   buildTranscriptTokens,
   computeEditStats,
   computeKeptSegments,
@@ -44,29 +55,24 @@ import type {
   AudioClip,
   CaptionSettings,
   ComputeDevice,
+  CustomFontEntry,
   ExportProgress,
   FramingSettings,
   MediaAsset,
   RawWordChunk,
+  SavedCaptionPreset,
   SelectedTimelineItem,
   SilenceSettings,
   StudioLeftTab,
+  TextOverlayClip,
+  TextStyleCore,
   TranscriptionProgress,
   TranscriptToken,
   VideoClip,
   WhisperModelId,
 } from './types/editor'
 
-const DEFAULT_CAPTIONS: CaptionSettings = {
-  enabled: true,
-  preset: 'hormozi',
-  fontSize: 100,
-  wordsPerLine: 3,
-  positionY: 78,
-  activeColor: '#C6FF34',
-  uppercase: true,
-  showEmojis: true,
-}
+const DEFAULT_CAPTIONS: CaptionSettings = createDefaultCaptionSettings()
 
 const DEFAULT_FRAMING: FramingSettings = {
   aspectRatio: 'original',
@@ -88,21 +94,22 @@ interface WorkspaceLayout {
 }
 
 const DEFAULT_LAYOUT: WorkspaceLayout = {
-  leftPct: 36,
-  rightPct: 24,
-  timelineHeight: 196,
+  leftPct: 34,
+  rightPct: 26,
+  timelineHeight: 220,
 }
 
 const LAYOUT_STORAGE_KEY = 'scribecut.workspaceLayout.v2'
 const MIN_LEFT_PCT = 22
 const MIN_CENTER_PCT = 22
 const MIN_RIGHT_PCT = 18
-const MIN_TIMELINE_PX = 148
-const MAX_TIMELINE_PX = 340
+const MIN_TIMELINE_PX = 168
+const MAX_TIMELINE_PX = 360
 
 interface HistorySnapshot {
   videoClips: VideoClip[]
   audioClips: AudioClip[]
+  textOverlays: TextOverlayClip[]
   tokensByAsset: Record<string, TranscriptToken[]>
 }
 
@@ -149,6 +156,11 @@ export default function App() {
   const [assetOrder, setAssetOrder] = useState<string[]>([])
   const [videoClips, setVideoClips] = useState<VideoClip[]>([])
   const [audioClips, setAudioClips] = useState<AudioClip[]>([])
+  const [textOverlays, setTextOverlays] = useState<TextOverlayClip[]>([])
+  const [customFonts, setCustomFonts] = useState<CustomFontEntry[]>([])
+  const [savedPresets, setSavedPresets] = useState<SavedCaptionPreset[]>(loadSavedPresets)
+  const [selectedCaptionGroupId, setSelectedCaptionGroupId] = useState<string | null>(null)
+  const [hoverPreviewStyle, setHoverPreviewStyle] = useState<TextStyleCore | null>(null)
   const [activeTranscriptAssetId, setActiveTranscriptAssetId] = useState<string | null>(
     null
   )
@@ -200,6 +212,7 @@ export default function App() {
   const assetsRef = useRef(assetsById)
   const videoClipsRef = useRef(videoClips)
   const audioClipsRef = useRef(audioClips)
+  const textOverlaysRef = useRef(textOverlays)
 
   useEffect(() => {
     assetsRef.current = assetsById
@@ -210,6 +223,9 @@ export default function App() {
   useEffect(() => {
     audioClipsRef.current = audioClips
   }, [audioClips])
+  useEffect(() => {
+    textOverlaysRef.current = textOverlays
+  }, [textOverlays])
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1024px)')
@@ -257,6 +273,7 @@ export default function App() {
     const snap: HistorySnapshot = {
       videoClips: videoClipsRef.current,
       audioClips: audioClipsRef.current,
+      textOverlays: textOverlaysRef.current,
       tokensByAsset,
     }
     setUndoStack((u) => [...u.slice(-29), snap])
@@ -266,6 +283,7 @@ export default function App() {
   const applySnapshot = useCallback((snap: HistorySnapshot) => {
     setVideoClips(snap.videoClips)
     setAudioClips(snap.audioClips)
+    setTextOverlays(snap.textOverlays)
     setAssetsById((prev) => {
       const next = { ...prev }
       for (const [id, toks] of Object.entries(snap.tokensByAsset)) {
@@ -290,6 +308,7 @@ export default function App() {
         {
           videoClips: videoClipsRef.current,
           audioClips: audioClipsRef.current,
+          textOverlays: textOverlaysRef.current,
           tokensByAsset: currTokens,
         },
       ])
@@ -311,6 +330,7 @@ export default function App() {
         {
           videoClips: videoClipsRef.current,
           audioClips: audioClipsRef.current,
+          textOverlays: textOverlaysRef.current,
           tokensByAsset: currTokens,
         },
       ])
@@ -902,12 +922,123 @@ export default function App() {
     if (selectedTimelineItem.kind === 'video') {
       setVideoClips((prev) => prev.filter((c) => c.id !== selectedTimelineItem.id))
       showToast('Deleted video clip from timeline')
-    } else {
+    } else if (selectedTimelineItem.kind === 'audio') {
       setAudioClips((prev) => prev.filter((c) => c.id !== selectedTimelineItem.id))
       showToast('Deleted audio clip from timeline')
+    } else {
+      setTextOverlays((prev) => prev.filter((c) => c.id !== selectedTimelineItem.id))
+      showToast('Deleted text overlay from timeline')
     }
     setSelectedTimelineItem(null)
   }, [selectedTimelineItem, pushHistory, showToast])
+
+  // Text Overlay & Custom Font & Saved Preset handlers
+  const handleAddTextOverlay = useCallback(
+    (template: TextOverlayTemplate) => {
+      const start = Math.max(0, currentEditedTime)
+      const dur = Math.min(4, Math.max(1.8, (totalDuration || 10) - start))
+      const nextClip = createTextOverlayFromTemplate(template, start, dur)
+      pushHistory()
+      setTextOverlays((prev) => [...prev, nextClip])
+      setSelectedTimelineItem({ kind: 'text', id: nextClip.id })
+      showToast(`Added "${template.name}" to Track T1`)
+    },
+    [currentEditedTime, totalDuration, pushHistory, showToast]
+  )
+
+  const handleUpdateTextOverlay = useCallback(
+    (clipId: string, patch: Partial<TextOverlayClip>) => {
+      setTextOverlays((prev) =>
+        prev.map((c) => (c.id === clipId ? { ...c, ...patch } : c))
+      )
+    },
+    []
+  )
+
+  const handleMoveTextOverlay = useCallback(
+    (clipId: string, newStart: number, newEnd: number) => {
+      setTextOverlays((prev) =>
+        prev.map((c) =>
+          c.id === clipId
+            ? {
+                ...c,
+                timelineStart: Math.max(0, newStart),
+                timelineEnd: Math.max(Math.max(0, newStart) + 0.25, newEnd),
+              }
+            : c
+        )
+      )
+    },
+    []
+  )
+
+  const handleTrimTextOverlay = useCallback(
+    (clipId: string, edge: 'start' | 'end', deltaSec: number) => {
+      setTextOverlays((prev) =>
+        prev.map((c) => {
+          if (c.id !== clipId) return c
+          if (edge === 'start') {
+            const nextStart = Math.max(0, Math.min(c.timelineEnd - 0.25, c.timelineStart + deltaSec))
+            return { ...c, timelineStart: nextStart }
+          }
+          const nextEnd = Math.max(c.timelineStart + 0.25, c.timelineEnd + deltaSec)
+          return { ...c, timelineEnd: nextEnd }
+        })
+      )
+    },
+    []
+  )
+
+  const handleUploadCustomFont = useCallback(
+    async (file: File) => {
+      try {
+        const entry = await loadCustomFontFile(file)
+        setCustomFonts((prev) => [entry, ...prev])
+        // Immediately apply the uploaded font to selected text overlay or captions
+        if (selectedTimelineItem?.kind === 'text') {
+          setTextOverlays((prev) =>
+            prev.map((c) =>
+              c.id === selectedTimelineItem.id
+                ? { ...c, style: { ...c.style, fontFamily: entry.family } }
+                : c
+            )
+          )
+        } else {
+          setCaptions((prev) => ({ ...prev, fontFamily: entry.family }))
+        }
+        showToast(`Loaded custom font "${entry.name}" locally!`)
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to load font file')
+      }
+    },
+    [selectedTimelineItem, showToast]
+  )
+
+  const handleSaveCustomPreset = useCallback(
+    (name: string, style: TextStyleCore) => {
+      const entry: SavedCaptionPreset = {
+        id: `preset-${Date.now()}`,
+        name,
+        createdAt: Date.now(),
+        style,
+      }
+      setSavedPresets((prev) => {
+        const next = [entry, ...prev]
+        persistSavedPresets(next)
+        return next
+      })
+      showToast(`Saved preset "${name}"`)
+    },
+    [showToast]
+  )
+
+  const handleDeleteSavedPreset = useCallback((presetId: string) => {
+    setSavedPresets((prev) => {
+      const next = prev.filter((p) => p.id !== presetId)
+      persistSavedPresets(next)
+      return next
+    })
+  }, [])
 
   const handleMoveVideoClip = useCallback(
     (clipId: string, direction: -1 | 1) => {
@@ -1034,6 +1165,7 @@ export default function App() {
         assetsById,
         segments,
         audioClips,
+        textOverlays,
         captions,
         framing,
         baseName,
@@ -1044,7 +1176,7 @@ export default function App() {
       setExportProgress({ active: false, stage: '', percent: 0 })
       showToast(err instanceof Error ? err.message : 'MP4 export failed')
     }
-  }, [assetsById, segments, audioClips, captions, framing, showToast])
+  }, [assetsById, segments, audioClips, textOverlays, captions, framing, showToast])
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -1104,6 +1236,19 @@ export default function App() {
     selectedTimelineItem?.kind === 'audio'
       ? audioClips.find((c) => c.id === selectedTimelineItem.id) ?? null
       : null
+
+  const selectedTextOverlay =
+    selectedTimelineItem?.kind === 'text'
+      ? textOverlays.find((c) => c.id === selectedTimelineItem.id) ?? null
+      : null
+
+  const activeCaptionGroups = useMemo(
+    () =>
+      activeTranscriptAsset
+        ? buildCaptionGroups(activeTranscriptAsset.tokens, captions.wordsPerLine)
+        : [],
+    [activeTranscriptAsset, captions.wordsPerLine]
+  )
 
   if (!inStudio) {
     return (
@@ -1217,7 +1362,7 @@ export default function App() {
             style={isDesktop ? { width: `${layout.leftPct}%` } : undefined}
           >
             {/* CapCut-Inspired Clean Tab Rail */}
-            <div className="border-b border-[#222229] bg-black grid grid-cols-3 shrink-0">
+            <div className="border-b border-[#222229] bg-black grid grid-cols-4 shrink-0">
               {[
                 {
                   id: 'media' as const,
@@ -1232,8 +1377,14 @@ export default function App() {
                   icon: Music,
                 },
                 {
+                  id: 'text' as const,
+                  label: 'Text',
+                  count: textOverlays.length,
+                  icon: Type,
+                },
+                {
                   id: 'transcript' as const,
-                  label: 'Transcript',
+                  label: 'Script',
                   count: activeAssetStats.totalWords,
                   icon: FileText,
                 },
@@ -1244,16 +1395,16 @@ export default function App() {
                     key={t.id}
                     type="button"
                     onClick={() => setLeftTab(t.id)}
-                    className={`py-2.5 px-2 font-mono-tech text-[11px] font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
+                    className={`py-2.5 px-1.5 font-mono-tech text-[10px] font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1 border-b-2 transition-colors cursor-pointer ${
                       active
                         ? 'border-[#C6FF34] text-[#C6FF34] bg-[#0D0D12]'
                         : 'border-transparent text-zinc-400 hover:text-white'
                     }`}
                   >
-                    <t.icon className="w-3.5 h-3.5" />
-                    <span>{t.label}</span>
+                    <t.icon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t.label}</span>
                     {t.count > 0 && (
-                      <span className="text-[9px] px-1 bg-[#1C1C24] text-zinc-300">
+                      <span className="text-[9px] px-1 bg-[#1C1C24] text-zinc-300 hidden xl:inline">
                         {t.count}
                       </span>
                     )}
@@ -1293,6 +1444,89 @@ export default function App() {
                   if (selectedTimelineItem?.id === clipId) {
                     setSelectedTimelineItem(null)
                   }
+                }}
+              />
+            )}
+
+            {leftTab === 'text' && (
+              <TextStudioPanel
+                textOverlays={textOverlays}
+                selectedTextOverlayId={selectedTextOverlay?.id ?? null}
+                captionGroups={activeCaptionGroups}
+                selectedCaptionGroupId={selectedCaptionGroupId}
+                captionGroupOverrides={captions.groupOverrides}
+                activeFontFamily={
+                  selectedTextOverlay
+                    ? selectedTextOverlay.style.fontFamily
+                    : captions.fontFamily
+                }
+                customFonts={customFonts}
+                onAddTextOverlay={handleAddTextOverlay}
+                onSelectTextOverlay={(id) => {
+                  setSelectedTimelineItem({ kind: 'text', id })
+                  const clip = textOverlays.find((c) => c.id === id)
+                  if (clip) {
+                    setSeekRequest({
+                      editedTime: clip.timelineStart + 0.05,
+                      nonce: Date.now(),
+                    })
+                  }
+                }}
+                onUpdateTextOverlay={handleUpdateTextOverlay}
+                onDeleteTextOverlay={(id) => {
+                  pushHistory()
+                  setTextOverlays((prev) => prev.filter((c) => c.id !== id))
+                  if (selectedTimelineItem?.id === id) {
+                    setSelectedTimelineItem(null)
+                  }
+                }}
+                onSelectFont={(fontFamily) => {
+                  if (selectedTextOverlay) {
+                    handleUpdateTextOverlay(selectedTextOverlay.id, {
+                      style: { ...selectedTextOverlay.style, fontFamily },
+                    })
+                  } else {
+                    setCaptions((prev) => ({ ...prev, fontFamily }))
+                  }
+                }}
+                onUploadFontFile={(file) => void handleUploadCustomFont(file)}
+                onSelectCaptionGroup={(group) => {
+                  setSelectedCaptionGroupId(group.id)
+                  if (selectedTimelineItem?.kind === 'text') {
+                    setSelectedTimelineItem(null)
+                  }
+                  if (!resolvedTranscriptAssetId) return
+                  const firstClip = videoClips.find(
+                    (c) =>
+                      c.assetId === resolvedTranscriptAssetId &&
+                      group.start >= c.sourceStart &&
+                      group.start <= c.sourceEnd
+                  )
+                  if (firstClip) {
+                    const ed = clipSourceToEditedTime(
+                      firstClip.id,
+                      group.start + 0.02,
+                      segments
+                    )
+                    if (ed !== null) {
+                      setSeekRequest({ editedTime: ed, nonce: Date.now() })
+                    }
+                  }
+                }}
+                onEditCaptionWord={(tokenId, newText) => {
+                  if (!resolvedTranscriptAssetId) return
+                  updateAssetTokens(resolvedTranscriptAssetId, (prev) =>
+                    prev.map((t) => (t.id === tokenId ? { ...t, text: newText } : t))
+                  )
+                  showToast(`Updated caption word to "${newText}"`)
+                }}
+                onClearCaptionGroupOverride={(groupId) => {
+                  setCaptions((prev) => {
+                    const nextOv = { ...prev.groupOverrides }
+                    delete nextOv[groupId]
+                    return { ...prev, groupOverrides: nextOv }
+                  })
+                  showToast('Reset caption block to global style')
                 }}
               />
             )}
@@ -1446,7 +1680,10 @@ export default function App() {
               assetsById={assetsById}
               segments={segments}
               audioClips={audioClips}
+              textOverlays={textOverlays}
+              selectedTextOverlayId={selectedTextOverlay?.id ?? null}
               captions={captions}
+              hoverPreviewStyle={hoverPreviewStyle}
               framing={framing}
               seekRequest={seekRequest}
               isPlaying={isPlaying}
@@ -1460,6 +1697,18 @@ export default function App() {
               }}
               onAspectRatioChange={(aspectRatio) =>
                 setFraming((f) => ({ ...f, aspectRatio }))
+              }
+              onMoveCaptionPosition={(positionX, positionY) =>
+                setCaptions((prev) => ({ ...prev, positionX, positionY }))
+              }
+              onMoveTextOverlayPosition={(clipId, positionX, positionY) =>
+                setTextOverlays((prev) =>
+                  prev.map((c) =>
+                    c.id === clipId
+                      ? { ...c, style: { ...c.style, positionX, positionY } }
+                      : c
+                  )
+                )
               }
             />
           </div>
@@ -1492,12 +1741,26 @@ export default function App() {
               exportProgress={exportProgress}
               selectedVideoClip={selectedVideoClip}
               selectedAudioClip={selectedAudioClip}
+              selectedTextOverlay={selectedTextOverlay}
+              selectedCaptionGroupId={selectedCaptionGroupId}
+              customFonts={customFonts}
+              savedPresets={savedPresets}
               totalDuration={totalDuration}
               videoClipCount={videoClips.length}
               audioClipCount={audioClips.length}
               onUpdateVideoClip={handleUpdateVideoClip}
               onUpdateAudioClip={handleUpdateAudioClip}
+              onUpdateTextOverlay={handleUpdateTextOverlay}
+              onClearSelectedTextOverlay={() => {
+                if (selectedTimelineItem?.kind === 'text') {
+                  setSelectedTimelineItem(null)
+                }
+              }}
               onCaptionsChange={setCaptions}
+              onHoverPreviewStyle={setHoverPreviewStyle}
+              onSaveCustomPreset={handleSaveCustomPreset}
+              onDeleteSavedPreset={handleDeleteSavedPreset}
+              onOpenFontsTab={() => setLeftTab('text')}
               onFramingChange={setFraming}
               onSilenceChange={handleSilenceChange}
               onExportMp4={handleExportMp4}
@@ -1555,6 +1818,7 @@ export default function App() {
           <MultiTrackTimeline
             videoClips={videoClips}
             audioClips={audioClips}
+            textOverlays={textOverlays}
             assetsById={assetsById}
             segments={segments}
             currentEditedTime={currentEditedTime}
@@ -1572,6 +1836,8 @@ export default function App() {
             onTrimVideoClip={handleTrimVideoClip}
             onMoveAudioClip={handleMoveAudioClip}
             onTrimAudioClip={handleTrimAudioClip}
+            onMoveTextOverlay={handleMoveTextOverlay}
+            onTrimTextOverlay={handleTrimTextOverlay}
             onCutHighlightToken={(assetId, tokenId) => {
               updateAssetTokens(assetId, (prev) =>
                 prev.map((t) => (t.id === tokenId ? { ...t, deleted: true } : t))

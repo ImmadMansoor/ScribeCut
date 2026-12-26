@@ -1,5 +1,8 @@
 import {
   Film,
+  Maximize2,
+  Minimize2,
+  Move,
   Pause,
   Play,
   SkipBack,
@@ -26,13 +29,18 @@ import type {
   FramingSettings,
   MediaAsset,
   ProjectSegment,
+  TextOverlayClip,
+  TextStyleCore,
 } from '../types/editor'
 
 interface VideoPreviewProps {
   assetsById: Record<string, MediaAsset>
   segments: ProjectSegment[]
   audioClips: AudioClip[]
+  textOverlays: TextOverlayClip[]
+  selectedTextOverlayId: string | null
   captions: CaptionSettings
+  hoverPreviewStyle: TextStyleCore | null
   framing: FramingSettings
   seekRequest: { editedTime: number; nonce: number } | null
   isPlaying: boolean
@@ -44,21 +52,29 @@ interface VideoPreviewProps {
     activeClipId: string | null
   ) => void
   onAspectRatioChange: (ratio: AspectRatio) => void
+  onMoveCaptionPosition: (posX: number, posY: number) => void
+  onMoveTextOverlayPosition: (clipId: string, posX: number, posY: number) => void
 }
 
 export function VideoPreview({
   assetsById,
   segments,
   audioClips,
+  textOverlays,
+  selectedTextOverlayId,
   captions,
+  hoverPreviewStyle,
   framing,
   seekRequest,
   isPlaying,
   onPlayingChange,
   onTimeUpdate,
   onAspectRatioChange,
+  onMoveCaptionPosition,
+  onMoveTextOverlayPosition,
 }: VideoPreviewProps) {
   const videoPoolRef = useRef<Map<string, HTMLVideoElement>>(new Map())
+  const stageContainerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
   const activeAudioNodesRef = useRef<AudioBufferSourceNode[]>([])
@@ -69,6 +85,13 @@ export function VideoPreview({
   const [muted, setMuted] = useState(false)
   const [editedTime, setEditedTime] = useState(0)
   const [videoMeta, setVideoMeta] = useState({ width: 1280, height: 720 })
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const [dragSnap, setDragSnap] = useState<{
+    active: boolean
+    snapX: boolean
+    snapY: boolean
+    label: string
+  }>({ active: false, snapX: false, snapY: false, label: '' })
 
   const totalDuration = useMemo(
     () => getProjectDuration(segments, audioClips),
@@ -197,6 +220,53 @@ export function VideoPreview({
     })
     playingAssetIdRef.current = null
   }, [])
+
+  // Sync fullscreen state
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement))
+    }
+    document.addEventListener('fullscreenchange', onFsChange)
+    return () => document.removeEventListener('fullscreenchange', onFsChange)
+  }, [])
+
+  const toggleFullscreen = useCallback(() => {
+    const el = stageContainerRef.current
+    if (!el) return
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {})
+    } else {
+      el.requestFullscreen().catch(() => {})
+    }
+  }, [])
+
+  // Merge live hover preview style (when hovering Aa swatches / animations)
+  const effectiveCaptions = useMemo<CaptionSettings>(() => {
+    if (!hoverPreviewStyle || selectedTextOverlayId) return captions
+    return {
+      ...captions,
+      ...hoverPreviewStyle,
+      positionX: captions.positionX,
+      positionY: captions.positionY,
+      enabled: true,
+    }
+  }, [captions, hoverPreviewStyle, selectedTextOverlayId])
+
+  const effectiveTextOverlays = useMemo<TextOverlayClip[]>(() => {
+    if (!hoverPreviewStyle || !selectedTextOverlayId) return textOverlays
+    return textOverlays.map((ov) =>
+      ov.id === selectedTextOverlayId
+        ? {
+            ...ov,
+            style: {
+              ...hoverPreviewStyle,
+              positionX: ov.style.positionX,
+              positionY: ov.style.positionY,
+            },
+          }
+        : ov
+    )
+  }, [textOverlays, hoverPreviewStyle, selectedTextOverlayId])
 
   // Cleanup audio context on unmount
   useEffect(() => {
@@ -421,8 +491,10 @@ export function VideoPreview({
             drawPos.sourceTime,
             drawPos.segment,
             groups,
-            captions,
-            framing
+            effectiveCaptions,
+            framing,
+            currentEd,
+            effectiveTextOverlays
           )
         }
       }
@@ -441,13 +513,86 @@ export function VideoPreview({
     muted,
     previewDims,
     captionGroupsByAsset,
-    captions,
+    effectiveCaptions,
+    effectiveTextOverlays,
     framing,
     pauseAllVideos,
     stopAllAudioTrackNodes,
     onPlayingChange,
     onTimeUpdate,
   ])
+
+  // Drag-to-position directly on the canvas (single click still toggles Play/Pause)
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0 || segments.length === 0) return
+    e.stopPropagation()
+
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const rect = canvas.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+
+    // Determine whether we're dragging the selected active Text Overlay or Auto Captions
+    const activeOverlay = selectedTextOverlayId
+      ? textOverlays.find(
+          (ov) =>
+            ov.id === selectedTextOverlayId &&
+            editedTimeRef.current >= ov.timelineStart &&
+            editedTimeRef.current <= ov.timelineEnd
+        ) ?? null
+      : null
+
+    const startClientX = e.clientX
+    const startClientY = e.clientY
+    let didDrag = false
+
+    const updateFromPointer = (clientX: number, clientY: number) => {
+      let pctX = ((clientX - rect.left) / rect.width) * 100
+      let pctY = ((clientY - rect.top) / rect.height) * 100
+      pctX = Math.max(10, Math.min(90, pctX))
+      pctY = Math.max(10, Math.min(90, pctY))
+
+      const snapX = Math.abs(pctX - 50) < 2.2
+      const snapY = Math.abs(pctY - 50) < 2.2
+      if (snapX) pctX = 50
+      if (snapY) pctY = 50
+
+      setDragSnap({
+        active: true,
+        snapX,
+        snapY,
+        label: activeOverlay ? 'Moving Text Overlay' : 'Moving Captions',
+      })
+
+      if (activeOverlay) {
+        onMoveTextOverlayPosition(activeOverlay.id, Math.round(pctX), Math.round(pctY))
+      } else if (captions.enabled) {
+        onMoveCaptionPosition(Math.round(pctX), Math.round(pctY))
+      }
+    }
+
+    const onMove = (ev: PointerEvent) => {
+      const dist = Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY)
+      if (!didDrag && dist > 4) {
+        didDrag = true
+      }
+      if (didDrag) {
+        updateFromPointer(ev.clientX, ev.clientY)
+      }
+    }
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      setDragSnap({ active: false, snapX: false, snapY: false, label: '' })
+      if (!didDrag && totalDuration > 0.05) {
+        onPlayingChange(!isPlaying)
+      }
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
 
   const jumpBySeconds = (delta: number) => {
     const nextEd = Math.max(0, Math.min(totalDuration, editedTimeRef.current + delta))
@@ -522,8 +667,9 @@ export function VideoPreview({
         ))}
       </div>
 
-      {/* Pitch Black Canvas Stage */}
+      {/* Pitch Black Canvas Stage (Fullscreen-capable) */}
       <div
+        ref={stageContainerRef}
         onClick={() => {
           if (totalDuration > 0.05) onPlayingChange(!isPlaying)
         }}
@@ -543,18 +689,68 @@ export function VideoPreview({
           </div>
         ) : (
           <>
-            <canvas
-              ref={canvasRef}
-              className="max-w-full max-h-full w-auto h-auto border border-[#262630] object-contain"
-              style={{
-                aspectRatio: `${previewDims.width} / ${previewDims.height}`,
-              }}
-            />
-            {!isPlaying && (
+            <div className="relative flex items-center justify-center max-w-full max-h-full">
+              <canvas
+                ref={canvasRef}
+                onPointerDown={handleCanvasPointerDown}
+                title="Click to play/pause • Drag to reposition captions or text"
+                className="max-w-full max-h-full w-auto h-auto border border-[#262630] object-contain cursor-move"
+                style={{
+                  aspectRatio: `${previewDims.width} / ${previewDims.height}`,
+                  maxHeight: isFullscreen ? '92vh' : '100%',
+                }}
+              />
+
+              {/* Subtle center alignment snap guides while dragging */}
+              {dragSnap.active && (
+                <div className="pointer-events-none absolute inset-0">
+                  {dragSnap.snapX && (
+                    <div className="absolute top-0 bottom-0 left-1/2 w-px bg-[#C6FF34]/80" />
+                  )}
+                  {dragSnap.snapY && (
+                    <div className="absolute left-0 right-0 top-1/2 h-px bg-[#C6FF34]/80" />
+                  )}
+                  <div className="absolute top-2 left-2 px-2 py-0.5 bg-black/85 border border-[#C6FF34] font-mono-tech text-[9px] uppercase text-[#C6FF34] inline-flex items-center gap-1">
+                    <Move className="w-3 h-3" />
+                    {dragSnap.label}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {!isPlaying && !dragSnap.active && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                 <div className="w-14 h-14 bg-[#C6FF34] text-black flex items-center justify-center border-2 border-black shadow-xl">
                   <Play className="w-6 h-6 ml-0.5 fill-black" />
                 </div>
+              </div>
+            )}
+
+            {/* Floating Fullscreen Exit / Play Bar */}
+            {isFullscreen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3 py-2 bg-black/90 border border-[#2A2A34] shadow-2xl"
+              >
+                <button
+                  type="button"
+                  onClick={() => onPlayingChange(!isPlaying)}
+                  className="px-3 py-1 bg-[#C6FF34] text-black font-mono-tech text-xs font-bold uppercase inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {isPlaying ? <Pause className="w-3.5 h-3.5 fill-black" /> : <Play className="w-3.5 h-3.5 fill-black" />}
+                  {isPlaying ? 'Pause' : 'Play'}
+                </button>
+                <span className="font-mono-tech text-xs text-zinc-300 px-1">
+                  {formatTime(editedTime)} / {formatTime(totalDuration)}
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  className="p-1.5 border border-[#2A2A34] hover:border-[#C6FF34] text-zinc-200 cursor-pointer"
+                  title="Exit fullscreen (Esc)"
+                >
+                  <Minimize2 className="w-4 h-4" />
+                </button>
               </div>
             )}
           </>
@@ -632,11 +828,26 @@ export function VideoPreview({
             </button>
           </div>
 
-          <div className="font-mono-tech text-xs px-2.5 py-1 border border-[#222229] bg-[#0A0A0D]">
-            <span className="text-[#C6FF34] font-bold">
-              {formatTime(editedTime)}
-            </span>
-            <span className="text-zinc-500"> / {formatTime(totalDuration)}</span>
+          <div className="flex items-center gap-1.5">
+            <div className="font-mono-tech text-xs px-2.5 py-1 border border-[#222229] bg-[#0A0A0D]">
+              <span className="text-[#C6FF34] font-bold">
+                {formatTime(editedTime)}
+              </span>
+              <span className="text-zinc-500"> / {formatTime(totalDuration)}</span>
+            </div>
+            <button
+              type="button"
+              disabled={segments.length === 0}
+              onClick={toggleFullscreen}
+              title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen preview'}
+              className="p-2 border border-[#222229] bg-[#0A0A0D] hover:border-[#C6FF34] text-zinc-300 hover:text-[#C6FF34] disabled:opacity-35 transition-colors cursor-pointer"
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+            </button>
           </div>
         </div>
       </div>

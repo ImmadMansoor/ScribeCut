@@ -67,3 +67,105 @@ input[type='range'] {
 ::-webkit-scrollbar-thumb:hover {
   background: #7F3AED;
 }
+
+/*
+ * Hover-only animated preview tiles (MIT pattern adapted from walterlow/freecut).
+ * Crisp and 100% visible at rest (0% CPU); animates smoothly only while hovered.
+ */
+.sc-hover-anim {
+  display: inline-block;
+  will-change: transform, opacity, filter;
+}
+
+.group:hover .sc-hover-anim,
+.sc-hover-card:hover .sc-hover-anim {
+  animation-duration: 1.05s;
+  animation-iteration-count: infinite;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group:hover .sc-hover-anim,
+  .sc-hover-card:hover .sc-hover-anim {
+    animation: none !important;
+  }
+}
+
+.group:hover .sc-anim-pop,
+.sc-hover-card:hover .sc-anim-pop {
+  animation-name: sc-pop;
+}
+@keyframes sc-pop {
+  0%, 100% { transform: scale(1); }
+  35% { transform: scale(1.22); }
+  65% { transform: scale(0.96); }
+}
+
+.group:hover .sc-anim-bounce,
+.sc-hover-card:hover .sc-anim-bounce {
+  animation-name: sc-bounce;
+}
+@keyframes sc-bounce {
+  0%, 100% { transform: translateY(0) scale(1); }
+  30% { transform: translateY(-6px) scale(1.08); }
+  60% { transform: translateY(1px) scale(0.98); }
+  80% { transform: translateY(-2px); }
+}
+
+.group:hover .sc-anim-slide-up,
+.sc-hover-card:hover .sc-anim-slide-up {
+  animation-name: sc-slide-up;
+}
+@keyframes sc-slide-up {
+  0% { transform: translateY(7px); opacity: 0.25; }
+  45%, 85% { transform: translateY(0); opacity: 1; }
+  100% { transform: translateY(-3px); opacity: 0.4; }
+}
+
+.group:hover .sc-anim-zoom,
+.sc-hover-card:hover .sc-anim-zoom {
+  animation-name: sc-zoom;
+}
+@keyframes sc-zoom {
+  0% { transform: scale(0.68); opacity: 0.35; }
+  50%, 85% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1); opacity: 0.8; }
+}
+
+.group:hover .sc-anim-fade,
+.sc-hover-card:hover .sc-anim-fade {
+  animation-name: sc-fade;
+}
+@keyframes sc-fade {
+  0%, 100% { opacity: 0.2; }
+  50% { opacity: 1; }
+}
+
+.group:hover .sc-anim-pill,
+.sc-hover-card:hover .sc-anim-pill {
+  animation-name: sc-pill;
+}
+@keyframes sc-pill {
+  0%, 100% { transform: scale(1); filter: brightness(1); }
+  45% { transform: scale(1.14); filter: brightness(1.25); }
+}
+
+.group:hover .sc-anim-glow,
+.sc-hover-card:hover .sc-anim-glow {
+  animation-name: sc-glow;
+}
+@keyframes sc-glow {
+  0%, 100% { transform: scale(1); filter: drop-shadow(0 0 2px currentColor); }
+  50% { transform: scale(1.08); filter: drop-shadow(0 0 10px currentColor); }
+}
+
+.group:hover .sc-anim-typewriter,
+.sc-hover-card:hover .sc-anim-typewriter {
+  animation-name: sc-typewriter;
+  animation-timing-function: steps(4, end);
+}
+@keyframes sc-typewriter {
+  0% { clip-path: inset(0 100% 0 0); }
+  65%, 95% { clip-path: inset(0 0 0 0); }
+  100% { clip-path: inset(0 100% 0 0); }
+}

@@ -10,6 +10,7 @@ import {
   Scissors,
   Sparkles,
   Trash2,
+  Type,
   Undo2,
   VolumeX,
   ZoomIn,
@@ -29,12 +30,14 @@ import type {
   MediaAsset,
   ProjectSegment,
   SelectedTimelineItem,
+  TextOverlayClip,
   VideoClip,
 } from '../types/editor'
 
 interface MultiTrackTimelineProps {
   videoClips: VideoClip[]
   audioClips: AudioClip[]
+  textOverlays: TextOverlayClip[]
   assetsById: Record<string, MediaAsset>
   segments: ProjectSegment[]
   currentEditedTime: number
@@ -50,6 +53,8 @@ interface MultiTrackTimelineProps {
   onTrimVideoClip: (clipId: string, edge: 'start' | 'end', deltaSec: number) => void
   onMoveAudioClip: (clipId: string, newTimelineStart: number) => void
   onTrimAudioClip: (clipId: string, edge: 'start' | 'end', deltaSec: number) => void
+  onMoveTextOverlay: (clipId: string, newStart: number, newEnd: number) => void
+  onTrimTextOverlay: (clipId: string, edge: 'start' | 'end', deltaSec: number) => void
   onCutHighlightToken: (assetId: string, tokenId: string) => void
   onIgnoreHighlightToken: (assetId: string, tokenId: string) => void
   onPreviewHighlightToken: (highlight: TimelineMarkerHighlight) => void
@@ -72,6 +77,7 @@ function computeRulerStep(pxPerSec: number): number {
 export function MultiTrackTimeline({
   videoClips,
   audioClips,
+  textOverlays,
   assetsById,
   segments,
   currentEditedTime,
@@ -87,6 +93,8 @@ export function MultiTrackTimeline({
   onTrimVideoClip,
   onMoveAudioClip,
   onTrimAudioClip,
+  onMoveTextOverlay,
+  onTrimTextOverlay,
   onCutHighlightToken,
   onIgnoreHighlightToken,
   onPreviewHighlightToken,
@@ -261,6 +269,50 @@ export function MultiTrackTimeline({
     window.addEventListener('pointerup', onUp)
   }
 
+  const startTextMoveDrag = (e: React.PointerEvent, clip: TextOverlayClip) => {
+    e.stopPropagation()
+    if (e.button !== 0) return
+    onSelectItem({ kind: 'text', id: clip.id })
+    const startX = e.clientX
+    const origStart = clip.timelineStart
+    const dur = Math.max(0.25, clip.timelineEnd - clip.timelineStart)
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX
+      const nextStart = Math.max(0, origStart + dx / pxPerSec)
+      onMoveTextOverlay(clip.id, nextStart, nextStart + dur)
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  const startTextTrimDrag = (
+    e: React.PointerEvent,
+    clipId: string,
+    edge: 'start' | 'end'
+  ) => {
+    e.stopPropagation()
+    e.preventDefault()
+    let lastX = e.clientX
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - lastX
+      if (Math.abs(dx) < 2) return
+      lastX = ev.clientX
+      onTrimTextOverlay(clipId, edge, dx / pxPerSec)
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
   const rulerStep = computeRulerStep(pxPerSec)
   const ticks: number[] = []
   for (let t = 0; t <= displayDuration; t += rulerStep) {
@@ -273,7 +325,11 @@ export function MultiTrackTimeline({
       : -1
 
   const playheadX = currentEditedTime * pxPerSec
-  const trackRowH = Math.max(38, Math.min(68, Math.floor((panelHeight - 78) / 2)))
+  const textRowH = 30
+  const trackRowH = Math.max(
+    34,
+    Math.min(62, Math.floor((panelHeight - 66 - textRowH) / 2))
+  )
 
   return (
     <div
@@ -435,6 +491,13 @@ export function MultiTrackTimeline({
             TIME
           </div>
           <div
+            className="border-b border-[#1A1A22] px-2 flex items-center gap-1.5 font-mono-tech text-[10px] text-amber-300"
+            style={{ height: `${textRowH}px` }}
+          >
+            <Type className="w-3 h-3 text-amber-400 shrink-0" />
+            <span>T1</span>
+          </div>
+          <div
             className="border-b border-[#1A1A22] px-2 flex items-center gap-1.5 font-mono-tech text-[10px] text-zinc-200"
             style={{ height: `${trackRowH}px` }}
           >
@@ -476,6 +539,62 @@ export function MultiTrackTimeline({
                   </span>
                 </div>
               ))}
+            </div>
+
+            {/* Track T1: Standalone Text Overlays */}
+            <div
+              className="relative border-b border-[#1A1A22] bg-[#09090D]"
+              style={{ height: `${textRowH}px` }}
+              onClick={(e) => {
+                if (e.target === e.currentTarget) {
+                  seekFromClientX(e.clientX)
+                }
+              }}
+            >
+              {textOverlays.length === 0 ? (
+                <div className="absolute inset-y-1 left-3 right-3 max-w-md flex items-center px-2 font-mono-tech text-[9px] uppercase tracking-wider text-zinc-600 pointer-events-none">
+                  Text Track — Add titles &amp; callouts from the Text tab
+                </div>
+              ) : (
+                textOverlays.map((clip) => {
+                  const dur = Math.max(0.25, clip.timelineEnd - clip.timelineStart)
+                  const leftPx = clip.timelineStart * pxPerSec
+                  const widthPx = Math.max(24, dur * pxPerSec)
+                  const isSelected =
+                    selectedItem?.kind === 'text' && selectedItem.id === clip.id
+
+                  return (
+                    <div
+                      key={clip.id}
+                      onPointerDown={(e) => startTextMoveDrag(e, clip)}
+                      style={{
+                        left: `${leftPx}px`,
+                        width: `${widthPx}px`,
+                      }}
+                      className={`absolute top-0.5 bottom-0.5 overflow-hidden border transition-colors cursor-grab active:cursor-grabbing flex items-center px-2 ${
+                        isSelected
+                          ? 'border-[#C6FF34] bg-amber-500/30 z-10'
+                          : 'border-amber-500/45 bg-amber-500/15 hover:border-amber-400'
+                      }`}
+                    >
+                      <span className="font-mono-tech text-[9px] font-bold text-amber-100 truncate">
+                        {clip.text || 'Text'}
+                      </span>
+
+                      <div
+                        onPointerDown={(e) => startTextTrimDrag(e, clip.id, 'start')}
+                        title="Drag to trim text start"
+                        className="absolute inset-y-0 left-0 w-1.5 bg-amber-400/0 hover:bg-[#C6FF34] cursor-ew-resize z-20"
+                      />
+                      <div
+                        onPointerDown={(e) => startTextTrimDrag(e, clip.id, 'end')}
+                        title="Drag to trim text end"
+                        className="absolute inset-y-0 right-0 w-1.5 bg-amber-400/0 hover:bg-[#C6FF34] cursor-ew-resize z-20"
+                      />
+                    </div>
+                  )
+                })
+              )}
             </div>
 
             {/* Track V1: Video Clips + Highlighted Filler / Silence Zones */}
