@@ -514,6 +514,16 @@ export default function App() {
     [assetOrder, assetsById]
   )
 
+  const addedVideoAssetIds = useMemo(
+    () => new Set(videoClips.map((c) => c.assetId)),
+    [videoClips]
+  )
+
+  const addedAudioAssetIds = useMemo(
+    () => new Set(audioClips.map((c) => c.assetId)),
+    [audioClips]
+  )
+
   const segments = useMemo(
     () => computeProjectSegments(videoClips, assetsById),
     [videoClips, assetsById]
@@ -553,7 +563,7 @@ export default function App() {
 
   // Import one or multiple video/audio files cleanly
   const importMediaFiles = useCallback(
-    async (files: File[], autoAddToTimeline = true) => {
+    async (files: File[], autoAddToTimeline = false) => {
       if (files.length === 0) return
       setInStudio(true)
 
@@ -647,6 +657,11 @@ export default function App() {
               ])
               setSelectedTimelineItem({ kind: 'audio', id: clipId })
             }
+          } else if (duration > 0.05) {
+            if (kind === 'video') {
+              setActiveTranscriptAssetId((curr) => curr ?? id)
+            }
+            showToast(`Imported "${file.name}" — click + to add to track`)
           }
         } catch (err) {
           setAssetsById((prev) => {
@@ -1879,7 +1894,7 @@ export default function App() {
         <LandingDropzone
           onSelectFiles={(files) => {
             setLeftTab('media')
-            void importMediaFiles(files, true)
+            void importMediaFiles(files, false)
           }}
           onNewTimeline={() => {
             setLeftTab('media')
@@ -2129,7 +2144,8 @@ export default function App() {
             {leftTab === 'media' && (
               <MediaBinPanel
                 videoAssets={videoAssets}
-                onImportFiles={(files) => void importMediaFiles(files, true)}
+                addedAssetIds={addedVideoAssetIds}
+                onImportFiles={(files) => void importMediaFiles(files, false)}
                 onAddToTimeline={handleAddVideoAssetToTimeline}
                 onRemoveAsset={handleRemoveAsset}
               />
@@ -2139,12 +2155,13 @@ export default function App() {
               <AudioBinPanel
                 audioAssets={audioAssets}
                 audioClips={audioClips}
+                addedAudioAssetIds={addedAudioAssetIds}
                 selectedAudioClipId={
                   selectedTimelineItem?.kind === 'audio'
                     ? selectedTimelineItem.id
                     : null
                 }
-                onImportAudioFiles={(files) => void importMediaFiles(files, true)}
+                onImportAudioFiles={(files) => void importMediaFiles(files, false)}
                 onAddAudioToTimeline={handleAddAudioAssetToTimeline}
                 onRemoveAudioAsset={handleRemoveAsset}
                 onSelectAudioClip={(clipId) =>

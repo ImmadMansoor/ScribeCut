@@ -1,17 +1,24 @@
 import {
+  Camera,
+  Check,
   Crop,
   Film,
   Maximize2,
   Minimize2,
   MousePointer2,
   Move,
+  Music2,
   Pause,
   Play,
+  PlaySquare,
   Scan,
+  ScanSearch,
   SkipBack,
   SkipForward,
   Volume2,
   VolumeX,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -38,13 +45,85 @@ import type {
   FramingSettings,
   LutAsset,
   MediaAsset,
+  PreviewQuality,
   ProjectSegment,
+  SocialPreviewPlatform,
   TextOverlayClip,
   TextStyleCore,
   VideoClip,
 } from '../types/editor'
 import { CanvasMaskOverlay } from './CanvasMaskOverlay'
 import { CanvasTransformOverlay } from './CanvasTransformOverlay'
+import { SocialSafeZoneOverlay } from './SocialSafeZoneOverlay'
+
+const PREVIEW_QUALITY_OPTIONS: {
+  id: PreviewQuality
+  shortLabel: string
+  label: string
+  desc: string
+  maxDim: number
+}[] = [
+  {
+    id: 'full',
+    shortLabel: 'Full',
+    label: 'Full quality',
+    desc: 'Original video resolution',
+    maxDim: 1080,
+  },
+  {
+    id: 'high',
+    shortLabel: 'High',
+    label: 'High quality',
+    desc: 'Smooth playback, no impact on exported video',
+    maxDim: 720,
+  },
+  {
+    id: 'medium',
+    shortLabel: 'Med',
+    label: 'Medium quality',
+    desc: 'Smoother playback, no impact on exported video',
+    maxDim: 480,
+  },
+  {
+    id: 'low',
+    shortLabel: 'Low',
+    label: 'Low quality',
+    desc: 'Smoothest playback, no impact on exported video',
+    maxDim: 360,
+  },
+]
+
+const RATIO_GROUPS: {
+  id: AspectRatio
+  label: string
+  rectW: number
+  rectH: number
+}[][] = [
+  [{ id: 'original', label: 'Original', rectW: 0, rectH: 0 }],
+  [
+    { id: '16:9', label: '16:9', rectW: 16, rectH: 9 },
+    { id: '4:3', label: '4:3', rectW: 13, rectH: 10 },
+    { id: '2.35:1', label: '2.35:1', rectW: 16, rectH: 7 },
+    { id: '2:1', label: '2:1', rectW: 16, rectH: 8 },
+    { id: '1.85:1', label: '1.85:1', rectW: 15, rectH: 8 },
+  ],
+  [
+    { id: '9:16', label: '9:16', rectW: 9, rectH: 16 },
+    { id: '3:4', label: '3:4', rectW: 10, rectH: 13 },
+    { id: '4:5', label: '4:5', rectW: 11, rectH: 14 },
+    { id: '1:1', label: '1:1', rectW: 12, rectH: 12 },
+  ],
+]
+
+const SOCIAL_PREVIEW_OPTIONS: {
+  id: SocialPreviewPlatform
+  label: string
+  icon: typeof Music2
+}[] = [
+  { id: 'tiktok', label: 'TikTok', icon: Music2 },
+  { id: 'shorts', label: 'YouTube Shorts', icon: PlaySquare },
+  { id: 'reels', label: 'Instagram Reels', icon: Camera },
+]
 
 interface VideoPreviewProps {
   assetsById: Record<string, MediaAsset>
@@ -130,6 +209,13 @@ export function VideoPreview({
   const [editedTime, setEditedTime] = useState(0)
   const [videoMeta, setVideoMeta] = useState({ width: 1280, height: 720 })
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [previewQuality, setPreviewQuality] = useState<PreviewQuality>('full')
+  const [previewZoom, setPreviewZoom] = useState(1)
+  const [socialPreview, setSocialPreview] = useState<SocialPreviewPlatform>('none')
+  const [openPopover, setOpenPopover] = useState<
+    'none' | 'social' | 'quality' | 'zoom' | 'ratio'
+  >('none')
+  const popoverBarRef = useRef<HTMLDivElement>(null)
   const [canvasRect, setCanvasRect] = useState({
     left: 0,
     top: 0,
@@ -218,16 +304,50 @@ export function VideoPreview({
     return videoMeta
   }, [uniqueVideoAssets, videoMeta])
 
+  const activeQualityMeta = useMemo(
+    () =>
+      PREVIEW_QUALITY_OPTIONS.find((q) => q.id === previewQuality) ??
+      PREVIEW_QUALITY_OPTIONS[0],
+    [previewQuality]
+  )
+
   const previewDims = useMemo(
     () =>
       getOutputDimensions(
         primaryAssetDims.width,
         primaryAssetDims.height,
         framing.aspectRatio,
-        720
+        activeQualityMeta.maxDim
       ),
-    [primaryAssetDims.width, primaryAssetDims.height, framing.aspectRatio]
+    [
+      primaryAssetDims.width,
+      primaryAssetDims.height,
+      framing.aspectRatio,
+      activeQualityMeta.maxDim,
+    ]
   )
+
+  // Close compact player popovers on outside click or Escape
+  useEffect(() => {
+    if (openPopover === 'none') return
+    const onDown = (ev: MouseEvent) => {
+      if (
+        popoverBarRef.current &&
+        !popoverBarRef.current.contains(ev.target as Node)
+      ) {
+        setOpenPopover('none')
+      }
+    }
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setOpenPopover('none')
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [openPopover])
 
   const stopAllAudioTrackNodes = useCallback(() => {
     for (const node of activeAudioNodesRef.current) {
@@ -1025,76 +1145,58 @@ export function VideoPreview({
 
   return (
     <div className="flex flex-col h-full bg-[#060608] overflow-hidden">
-      {/* Module Header */}
-      <div className="px-4 py-2.5 border-b border-[#222229] bg-black flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
+      {/* Clean Minimal Module Header */}
+      <div className="px-4 py-2 border-b border-[#222229] bg-black flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
           <span className="font-mono-tech text-[11px] font-bold text-[#7F3AED]">
             02
           </span>
-          <h2 className="font-display font-bold text-sm uppercase tracking-wider text-white">
+          <h2 className="font-display font-bold text-sm uppercase tracking-wider text-white truncate">
             Player — Timeline 01
           </h2>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Interactive Canvas Mode Toggle: Select / Transform / Crop / Mask */}
-          <div className="flex items-center rounded-md overflow-hidden border border-[#222229] bg-[#0A0A0D] p-0.5 gap-0.5">
-            {(
-              [
-                { id: 'select' as const, label: 'Select', icon: MousePointer2 },
-                { id: 'transform' as const, label: 'Transform', icon: Move },
-                { id: 'crop' as const, label: 'Crop', icon: Crop },
-                { id: 'mask' as const, label: 'Mask', icon: Scan },
-              ] as const
-            ).map((m) => {
-              const maskDisabled =
-                m.id === 'mask' &&
-                (!activeClipAtPlayhead?.mask ||
-                  activeClipAtPlayhead.mask.shape === 'none')
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  disabled={
-                    (segments.length === 0 && m.id !== 'select') || maskDisabled
-                  }
-                  onClick={() => onCanvasModeChange(m.id)}
-                  title={
-                    maskDisabled
-                      ? 'Pick a mask shape in Color → Mask first'
-                      : `${m.label} canvas mode`
-                  }
-                  className={`px-2 py-1 rounded font-mono-tech text-[10px] font-bold uppercase inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-35 ${
-                    canvasMode === m.id
-                      ? m.id === 'crop'
-                        ? 'bg-[#7F3AED] text-white'
-                        : 'bg-[#C6FF34] text-black'
-                      : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  <m.icon className="w-3 h-3" />
-                  <span className="hidden xl:inline">{m.label}</span>
-                </button>
-              )
-            })}
-          </div>
-
-          <div className="flex items-center rounded-md overflow-hidden border border-[#222229] bg-[#0A0A0D] p-0.5 gap-0.5">
-            {(['original', '9:16', '1:1', '16:9'] as AspectRatio[]).map((ratio) => (
+        {/* Compact Interactive Canvas Mode Pill */}
+        <div className="flex items-center rounded-md overflow-hidden border border-[#222229] bg-[#0A0A0D] p-0.5 gap-0.5 shrink-0">
+          {(
+            [
+              { id: 'select' as const, label: 'Select', icon: MousePointer2 },
+              { id: 'transform' as const, label: 'Transform', icon: Move },
+              { id: 'crop' as const, label: 'Crop', icon: Crop },
+              { id: 'mask' as const, label: 'Mask', icon: Scan },
+            ] as const
+          ).map((m) => {
+            const maskDisabled =
+              m.id === 'mask' &&
+              (!activeClipAtPlayhead?.mask ||
+                activeClipAtPlayhead.mask.shape === 'none')
+            return (
               <button
-                key={ratio}
+                key={m.id}
                 type="button"
-                onClick={() => onAspectRatioChange(ratio)}
-                className={`px-2.5 py-1 rounded font-mono-tech text-[10px] font-bold uppercase transition-colors cursor-pointer ${
-                  framing.aspectRatio === ratio
-                    ? 'bg-[#C6FF34] text-black'
+                disabled={
+                  (segments.length === 0 && m.id !== 'select') || maskDisabled
+                }
+                onClick={() => onCanvasModeChange(m.id)}
+                title={
+                  maskDisabled
+                    ? 'Pick a mask shape in Color → Mask first'
+                    : `${m.label} mode`
+                }
+                aria-label={`${m.label} mode`}
+                className={`px-2 py-1 rounded font-mono-tech text-[10px] font-bold uppercase inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-35 ${
+                  canvasMode === m.id
+                    ? m.id === 'crop'
+                      ? 'bg-[#7F3AED] text-white'
+                      : 'bg-[#C6FF34] text-black'
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
-                {ratio === 'original' ? 'AUTO' : ratio}
+                <m.icon className="w-3.5 h-3.5" />
+                <span className="hidden 2xl:inline">{m.label}</span>
               </button>
-            ))}
-          </div>
+            )
+          })}
         </div>
       </div>
 
@@ -1136,6 +1238,14 @@ export function VideoPreview({
         onClick={() => {
           if (totalDuration > 0.05) onPlayingChange(!isPlaying)
         }}
+        onWheel={(e) => {
+          if (e.ctrlKey || e.metaKey) {
+            e.preventDefault()
+            setPreviewZoom((z) =>
+              Math.max(0.5, Math.min(3, Number((z + (e.deltaY < 0 ? 0.1 : -0.1)).toFixed(2))))
+            )
+          }
+        }}
         className="sc-preserve-dark flex-1 min-h-0 flex items-center justify-center bg-black p-3 cursor-pointer relative overflow-hidden"
       >
         {segments.length === 0 ? (
@@ -1145,14 +1255,20 @@ export function VideoPreview({
               Empty Timeline
             </div>
             <p className="text-xs text-zinc-400 mt-1.5 leading-relaxed">
-              Import videos in the <strong className="text-[#C6FF34]">Media</strong> tab
-              or drop MP3/WAV tracks in <strong className="text-[#C6FF34]">Audio</strong>{' '}
-              to start editing.
+              Import media in the <strong className="text-[#C6FF34]">Media</strong> tab,
+              then click the <strong className="text-[#C6FF34]">+</strong> button on a
+              clip to add it to the timeline.
             </p>
           </div>
         ) : (
           <>
-            <div className="relative flex items-center justify-center w-full h-full min-h-0 min-w-0">
+            <div
+              className="relative flex items-center justify-center w-full h-full min-h-0 min-w-0 transition-transform duration-150 ease-out"
+              style={{
+                transform: previewZoom !== 1 ? `scale(${previewZoom})` : undefined,
+                transformOrigin: 'center center',
+              }}
+            >
               <canvas
                 ref={canvasRef}
                 onPointerDown={handleCanvasPointerDown}
@@ -1168,6 +1284,21 @@ export function VideoPreview({
                   aspectRatio: `${previewDims.width} / ${previewDims.height}`,
                 }}
               />
+
+              {/* Non-destructive Social Media Safe-Zone Overlay */}
+              {socialPreview !== 'none' && canvasRect.width > 0 && canvasRect.height > 0 && (
+                <div
+                  className="pointer-events-none absolute overflow-hidden rounded-lg"
+                  style={{
+                    left: canvasRect.left,
+                    top: canvasRect.top,
+                    width: canvasRect.width,
+                    height: canvasRect.height,
+                  }}
+                >
+                  <SocialSafeZoneOverlay platform={socialPreview} />
+                </div>
+              )}
 
               {/* Interactive Transform & Crop Gizmos */}
               {(canvasMode === 'transform' || canvasMode === 'crop') &&
@@ -1215,6 +1346,20 @@ export function VideoPreview({
               )}
             </div>
 
+            {previewZoom !== 1 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setPreviewZoom(1)
+                }}
+                title="Reset player zoom to 100%"
+                className="absolute top-3 right-3 px-2 py-1 rounded-md bg-black/80 border border-white/20 hover:border-[#C6FF34] font-mono-tech text-[10px] text-[#C6FF34] cursor-pointer"
+              >
+                {Math.round(previewZoom * 100)}% • Reset
+              </button>
+            )}
+
             {!isPlaying && !dragSnap.active && canvasMode === 'select' && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                 <div className="w-14 h-14 rounded-2xl bg-[#C6FF34] text-black flex items-center justify-center border-2 border-black shadow-xl">
@@ -1254,8 +1399,8 @@ export function VideoPreview({
         )}
       </div>
 
-      {/* Transport Deck */}
-      <div className="px-4 py-3 border-t border-[#222229] bg-black space-y-2.5">
+      {/* Compact Single-Row Transport Deck */}
+      <div className="px-3 py-2 border-t border-[#222229] bg-black space-y-2 shrink-0">
         <input
           type="range"
           min={0}
@@ -1279,28 +1424,28 @@ export function VideoPreview({
           className="w-full h-1 bg-[#222229] cursor-pointer disabled:opacity-40"
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               disabled={totalDuration <= 0.05}
               onClick={() => jumpBySeconds(-3)}
               title="Back 3s"
-              className="p-2 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white disabled:opacity-35 transition-colors cursor-pointer"
+              className="h-7 w-7 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white disabled:opacity-35 inline-flex items-center justify-center transition-colors cursor-pointer"
             >
-              <SkipBack className="w-3.5 h-3.5" />
+              <SkipBack className="w-3 h-3" />
             </button>
             <button
               type="button"
               disabled={totalDuration <= 0.05}
               onClick={() => onPlayingChange(!isPlaying)}
               title="Play / Pause (Space)"
-              className="w-10 h-9 rounded-md bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black flex items-center justify-center transition-colors cursor-pointer"
+              className="h-7 w-8 rounded-md bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black flex items-center justify-center transition-colors cursor-pointer"
             >
               {isPlaying ? (
-                <Pause className="w-4 h-4 fill-black" />
+                <Pause className="w-3.5 h-3.5 fill-black" />
               ) : (
-                <Play className="w-4 h-4 fill-black ml-0.5" />
+                <Play className="w-3.5 h-3.5 fill-black ml-0.5" />
               )}
             </button>
             <button
@@ -1308,44 +1453,299 @@ export function VideoPreview({
               disabled={totalDuration <= 0.05}
               onClick={() => jumpBySeconds(3)}
               title="Forward 3s"
-              className="p-2 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white disabled:opacity-35 transition-colors cursor-pointer"
+              className="h-7 w-7 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white disabled:opacity-35 inline-flex items-center justify-center transition-colors cursor-pointer"
             >
-              <SkipForward className="w-3.5 h-3.5" />
+              <SkipForward className="w-3 h-3" />
             </button>
             <button
               type="button"
               onClick={() => setMuted((m) => !m)}
               title={muted ? 'Unmute' : 'Mute'}
-              className="p-2 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white transition-colors ml-1 cursor-pointer"
+              className="h-7 w-7 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
             >
               {muted ? (
-                <VolumeX className="w-3.5 h-3.5 text-[#7F3AED]" />
+                <VolumeX className="w-3 h-3 text-[#7F3AED]" />
               ) : (
-                <Volume2 className="w-3.5 h-3.5" />
+                <Volume2 className="w-3 h-3" />
               )}
             </button>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <div className="font-mono-tech text-xs px-2.5 py-1 rounded-md border border-[#222229] bg-[#0A0A0D]">
+            <div className="font-mono-tech text-[10px] pl-1 whitespace-nowrap">
               <span className="text-[#C6FF34] font-bold">
                 {formatTime(editedTime)}
               </span>
               <span className="text-zinc-500"> / {formatTime(totalDuration)}</span>
             </div>
-            <button
-              type="button"
-              disabled={segments.length === 0}
-              onClick={toggleFullscreen}
-              title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen preview'}
-              className="p-2 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-[#C6FF34] text-zinc-300 hover:text-[#C6FF34] disabled:opacity-35 transition-colors cursor-pointer"
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {/* CapCut-Style Compact Player Utility Strip with Popovers */}
+            <div
+              ref={popoverBarRef}
+              className="relative flex items-center gap-1"
             >
-              {isFullscreen ? (
-                <Minimize2 className="w-3.5 h-3.5" />
-              ) : (
-                <Maximize2 className="w-3.5 h-3.5" />
+              {/* 1. Social Media Safe-Zone Preview (TikTok / Shorts / Reels) */}
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenPopover((p) => (p === 'social' ? 'none' : 'social'))
+                }
+                title="Preview safe zones for social media"
+                aria-label="Social media preview"
+                className={`relative h-7 w-7 rounded-md border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                  openPopover === 'social' || socialPreview !== 'none'
+                    ? 'border-[#C6FF34] bg-[#C6FF34]/12 text-[#C6FF34]'
+                    : 'border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white'
+                }`}
+              >
+                <Music2 className="w-3.5 h-3.5" />
+                {socialPreview !== 'none' && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#C6FF34] border border-black" />
+                )}
+              </button>
+
+              {/* 2. Preview Quality Dropdown Trigger */}
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenPopover((p) => (p === 'quality' ? 'none' : 'quality'))
+                }
+                title={`Preview quality: ${activeQualityMeta.label}`}
+                className={`h-7 px-2 rounded-md border font-mono-tech text-[10px] font-bold transition-colors cursor-pointer ${
+                  openPopover === 'quality'
+                    ? 'border-[#C6FF34] bg-[#C6FF34]/12 text-[#C6FF34]'
+                    : 'border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-200 hover:text-white'
+                }`}
+              >
+                {activeQualityMeta.shortLabel}
+              </button>
+
+              {/* 3. Player Canvas Zoom Trigger */}
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenPopover((p) => (p === 'zoom' ? 'none' : 'zoom'))
+                }
+                title={`Player zoom (${Math.round(previewZoom * 100)}%)`}
+                aria-label="Player zoom"
+                className={`h-7 w-7 rounded-md border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                  openPopover === 'zoom' || previewZoom !== 1
+                    ? 'border-[#C6FF34] bg-[#C6FF34]/12 text-[#C6FF34]'
+                    : 'border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white'
+                }`}
+              >
+                <ScanSearch className="w-3.5 h-3.5" />
+              </button>
+
+              {/* 4. Compact Aspect Ratio Trigger */}
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenPopover((p) => (p === 'ratio' ? 'none' : 'ratio'))
+                }
+                title="Canvas aspect ratio"
+                className={`h-7 px-2 rounded-md border font-mono-tech text-[10px] font-bold transition-colors cursor-pointer ${
+                  openPopover === 'ratio'
+                    ? 'border-[#C6FF34] bg-[#C6FF34]/12 text-[#C6FF34]'
+                    : 'border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-200 hover:text-white'
+                }`}
+              >
+                {framing.aspectRatio === 'original' ? 'Ratio' : framing.aspectRatio}
+              </button>
+
+              {/* 5. Fullscreen Toggle */}
+              <button
+                type="button"
+                disabled={segments.length === 0}
+                onClick={toggleFullscreen}
+                title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen preview'}
+                className="h-7 w-7 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-[#C6FF34] text-zinc-300 hover:text-[#C6FF34] disabled:opacity-35 inline-flex items-center justify-center transition-colors cursor-pointer"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+
+              {/* Shared Right-Anchored Popovers (stay cleanly inside the Player bounds at any width) */}
+              {openPopover === 'social' && (
+                <div className="absolute bottom-full right-0 mb-2 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-[#2A2A34] bg-[#14141B] shadow-2xl p-1.5 z-40">
+                  <div className="px-2.5 pt-1.5 pb-1">
+                    <div className="text-xs font-semibold text-white">
+                      Preview your video for social media
+                    </div>
+                    <div className="text-[10px] text-zinc-400">
+                      Overlay only — never baked into export
+                    </div>
+                  </div>
+                  <div className="mt-1 space-y-0.5">
+                    {SOCIAL_PREVIEW_OPTIONS.map((opt) => {
+                      const active = socialPreview === opt.id
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setSocialPreview(opt.id)
+                            setOpenPopover('none')
+                          }}
+                          className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between text-xs transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#C6FF34]/15 text-[#C6FF34]'
+                              : 'text-zinc-200 hover:bg-[#1E1E28]'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <opt.icon className="w-3.5 h-3.5" />
+                            {opt.label}
+                          </span>
+                          {active && <Check className="w-3.5 h-3.5" />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div className="my-1 border-t border-[#22222B]" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSocialPreview('none')
+                      setOpenPopover('none')
+                    }}
+                    className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-xs transition-colors cursor-pointer ${
+                      socialPreview === 'none'
+                        ? 'text-[#C6FF34]'
+                        : 'text-zinc-300 hover:bg-[#1E1E28]'
+                    }`}
+                  >
+                    <span>None</span>
+                    {socialPreview === 'none' && <Check className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
               )}
-            </button>
+
+              {openPopover === 'quality' && (
+                <div className="absolute bottom-full right-0 mb-2 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-[#2A2A34] bg-[#14141B] shadow-2xl p-1.5 z-40 space-y-0.5">
+                  {PREVIEW_QUALITY_OPTIONS.map((q) => {
+                    const active = previewQuality === q.id
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        onClick={() => {
+                          setPreviewQuality(q.id)
+                          setOpenPopover('none')
+                        }}
+                        className={`w-full px-2.5 py-2 rounded-lg flex items-start gap-2 text-left transition-colors cursor-pointer ${
+                          active ? 'bg-[#C6FF34]/12' : 'hover:bg-[#1E1E28]'
+                        }`}
+                      >
+                        <span className="w-3.5 pt-0.5 shrink-0 text-[#C6FF34]">
+                          {active && <Check className="w-3.5 h-3.5" />}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-xs font-semibold text-white">
+                            {q.label}
+                          </span>
+                          <span className="block text-[10px] text-zinc-400 leading-snug">
+                            {q.desc}
+                          </span>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
+              {openPopover === 'zoom' && (
+                <div className="absolute bottom-full right-0 mb-2 w-56 max-w-[calc(100vw-2rem)] rounded-xl border border-[#2A2A34] bg-[#14141B] shadow-2xl px-3 py-2.5 z-40 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))
+                    }
+                    title="Zoom out"
+                    className="p-1 text-zinc-300 hover:text-[#C6FF34] cursor-pointer"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={3}
+                    step={0.05}
+                    value={previewZoom}
+                    onChange={(e) => setPreviewZoom(Number(e.target.value))}
+                    className="flex-1 h-1 cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewZoom((z) => Math.min(3, Number((z + 0.15).toFixed(2))))
+                    }
+                    title="Zoom in"
+                    className="p-1 text-zinc-300 hover:text-[#C6FF34] cursor-pointer"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewZoom(1)}
+                    title="Reset to 100%"
+                    className="font-mono-tech text-[10px] text-zinc-300 hover:text-[#C6FF34] w-9 text-right cursor-pointer"
+                  >
+                    {Math.round(previewZoom * 100)}%
+                  </button>
+                </div>
+              )}
+
+              {openPopover === 'ratio' && (
+                <div className="absolute bottom-full right-0 mb-2 w-44 rounded-xl border border-[#2A2A34] bg-[#14141B] shadow-2xl p-1.5 z-40">
+                  {RATIO_GROUPS.map((group, gIdx) => (
+                    <div key={gIdx}>
+                      {gIdx > 0 && (
+                        <div className="my-1 border-t border-[#22222B]" />
+                      )}
+                      {group.map((r) => {
+                        const active = framing.aspectRatio === r.id
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => {
+                              onAspectRatioChange(r.id)
+                              setOpenPopover('none')
+                            }}
+                            className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-xs transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#C6FF34]/15 text-[#C6FF34]'
+                                : 'text-zinc-200 hover:bg-[#1E1E28]'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              <span className="w-3 inline-flex justify-center">
+                                {active && <Check className="w-3 h-3" />}
+                              </span>
+                              {r.label}
+                            </span>
+                            {r.rectW > 0 && (
+                              <span
+                                className={`border rounded-[2px] ${
+                                  active ? 'border-[#C6FF34]' : 'border-zinc-500'
+                                }`}
+                                style={{
+                                  width: `${r.rectW}px`,
+                                  height: `${r.rectH}px`,
+                                }}
+                              />
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>

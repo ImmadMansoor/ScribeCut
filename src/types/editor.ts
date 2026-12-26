@@ -572,7 +572,21 @@ export interface CustomFontEntry {
   fileName: string
 }
 
-export type AspectRatio = 'original' | '9:16' | '1:1' | '16:9'
+export type AspectRatio =
+  | 'original'
+  | '16:9'
+  | '4:3'
+  | '2.35:1'
+  | '2:1'
+  | '1.85:1'
+  | '9:16'
+  | '3:4'
+  | '4:5'
+  | '1:1'
+
+export type PreviewQuality = 'full' | 'high' | 'medium' | 'low'
+
+export type SocialPreviewPlatform = 'none' | 'tiktok' | 'shorts' | 'reels'
 
 export type ExportResolutionId =
   | 'source'

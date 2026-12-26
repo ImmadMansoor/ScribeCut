@@ -5,6 +5,7 @@ import type { MediaAsset } from '../types/editor'
 
 interface MediaBinPanelProps {
   videoAssets: MediaAsset[]
+  addedAssetIds: Set<string>
   onImportFiles: (files: File[]) => void
   onAddToTimeline: (assetId: string) => void
   onRemoveAsset: (assetId: string) => void
@@ -12,6 +13,7 @@ interface MediaBinPanelProps {
 
 export function MediaBinPanel({
   videoAssets,
+  addedAssetIds,
   onImportFiles,
   onAddToTimeline,
   onRemoveAsset,
@@ -84,70 +86,84 @@ export function MediaBinPanel({
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-2.5">
-            {videoAssets.map((asset) => (
-              <div
-                key={asset.id}
-                className="group rounded-lg border border-[#222229] hover:border-[#C6FF34] bg-black overflow-hidden flex flex-col transition-colors"
-              >
-                <div className="relative aspect-video bg-[#0C0C10] flex items-center justify-center overflow-hidden">
-                  {asset.thumbnailUrl ? (
-                    <img
-                      src={asset.thumbnailUrl}
-                      alt={asset.name}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <Film className="w-6 h-6 text-zinc-600" />
-                  )}
+            {videoAssets.map((asset) => {
+              const isAdded = addedAssetIds.has(asset.id)
+              return (
+                <div
+                  key={asset.id}
+                  className={`group rounded-xl border bg-black overflow-hidden flex flex-col transition-colors ${
+                    isAdded
+                      ? 'border-[#C6FF34]/55'
+                      : 'border-[#222229] hover:border-[#C6FF34]'
+                  }`}
+                >
+                  <div className="sc-preserve-dark relative aspect-video bg-[#0C0C10] flex items-center justify-center overflow-hidden">
+                    {asset.thumbnailUrl ? (
+                      <img
+                        src={asset.thumbnailUrl}
+                        alt={asset.name}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <Film className="w-6 h-6 text-zinc-600" />
+                    )}
 
-                  {asset.analyzing && (
-                    <div className="absolute inset-0 bg-black/75 flex items-center justify-center gap-1.5 font-mono-tech text-[10px] text-[#C6FF34]">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      DECODING
-                    </div>
-                  )}
+                    {asset.analyzing && (
+                      <div className="absolute inset-0 bg-black/75 flex items-center justify-center gap-1.5 font-mono-tech text-[10px] text-[#C6FF34]">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        DECODING
+                      </div>
+                    )}
 
-                  <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/85 font-mono-tech text-[10px] text-white border border-white/15">
-                    {formatShortTime(asset.duration)}
-                  </span>
+                    {isAdded && !asset.analyzing && (
+                      <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/80 backdrop-blur-sm font-mono-tech text-[9px] font-bold text-[#C6FF34] border border-[#C6FF34]/35">
+                        Added
+                      </span>
+                    )}
 
-                  <button
-                    type="button"
-                    onClick={() => onAddToTimeline(asset.id)}
-                    disabled={asset.analyzing || asset.duration <= 0}
-                    title="Append clip to timeline"
-                    className="absolute top-1.5 right-1.5 w-6 h-6 rounded-md bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black flex items-center justify-center transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5 stroke-[2.8]" />
-                  </button>
-                </div>
+                    <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/80 backdrop-blur-sm font-mono-tech text-[10px] text-white/95 border border-white/10">
+                      {formatShortTime(asset.duration)}
+                    </span>
 
-                <div className="px-2 py-1.5 flex items-center justify-between gap-1.5 border-t border-[#1A1A22]">
-                  <div className="min-w-0">
-                    <div
-                      className="text-[11px] font-medium text-white truncate"
-                      title={asset.name}
+                    <button
+                      type="button"
+                      onClick={() => onAddToTimeline(asset.id)}
+                      disabled={asset.analyzing || asset.duration <= 0}
+                      title="Add to track"
+                      aria-label={`Add ${asset.name} to track`}
+                      className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black flex items-center justify-center shadow-lg transition-transform hover:scale-105 cursor-pointer"
                     >
-                      {asset.name}
-                    </div>
-                    <div className="font-mono-tech text-[9px] text-zinc-500">
-                      {asset.width && asset.height
-                        ? `${asset.width}×${asset.height}`
-                        : 'VIDEO'}
-                    </div>
+                      <Plus className="w-4 h-4 stroke-[2.8]" />
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onRemoveAsset(asset.id)}
-                    title="Remove from media bin"
-                    className="p-1 text-zinc-500 hover:text-rose-400 transition-colors shrink-0 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="px-2 py-1.5 flex items-center justify-between gap-1.5 border-t border-[#1A1A22]">
+                    <div className="min-w-0">
+                      <div
+                        className="text-[11px] font-medium text-white truncate"
+                        title={asset.name}
+                      >
+                        {asset.name}
+                      </div>
+                      <div className="font-mono-tech text-[9px] text-zinc-500">
+                        {asset.width && asset.height
+                          ? `${asset.width}×${asset.height}`
+                          : 'VIDEO'}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onRemoveAsset(asset.id)}
+                      title="Remove from media bin"
+                      className="p-1 text-zinc-500 hover:text-rose-400 transition-colors shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>

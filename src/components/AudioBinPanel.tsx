@@ -6,6 +6,7 @@ import type { AudioClip, MediaAsset } from '../types/editor'
 interface AudioBinPanelProps {
   audioAssets: MediaAsset[]
   audioClips: AudioClip[]
+  addedAudioAssetIds: Set<string>
   selectedAudioClipId: string | null
   onImportAudioFiles: (files: File[]) => void
   onAddAudioToTimeline: (assetId: string) => void
@@ -18,6 +19,7 @@ interface AudioBinPanelProps {
 export function AudioBinPanel({
   audioAssets,
   audioClips,
+  addedAudioAssetIds,
   selectedAudioClipId,
   onImportAudioFiles,
   onAddAudioToTimeline,
@@ -96,10 +98,16 @@ export function AudioBinPanel({
             </div>
           ) : (
             <div className="space-y-1.5">
-              {audioAssets.map((asset) => (
+              {audioAssets.map((asset) => {
+                const isAdded = addedAudioAssetIds.has(asset.id)
+                return (
                 <div
                   key={asset.id}
-                  className="rounded-lg border border-[#222229] hover:border-[#7F3AED] bg-black p-2 flex items-center gap-2.5 transition-colors"
+                  className={`rounded-xl border bg-black p-2 flex items-center gap-2.5 transition-colors ${
+                    isAdded
+                      ? 'border-[#7F3AED]/70'
+                      : 'border-[#222229] hover:border-[#7F3AED]'
+                  }`}
                 >
                   <div className="w-8 h-8 rounded-md bg-[#7F3AED]/20 border border-[#7F3AED]/50 text-[#C6FF34] flex items-center justify-center shrink-0">
                     {asset.analyzing ? (
@@ -110,11 +118,18 @@ export function AudioBinPanel({
                   </div>
 
                   <div className="flex-1 min-w-0">
-                    <div
-                      className="text-xs font-medium text-white truncate"
-                      title={asset.name}
-                    >
-                      {asset.name}
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <div
+                        className="text-xs font-medium text-white truncate"
+                        title={asset.name}
+                      >
+                        {asset.name}
+                      </div>
+                      {isAdded && (
+                        <span className="shrink-0 px-1.5 py-0.2 rounded bg-[#C6FF34]/15 border border-[#C6FF34]/35 font-mono-tech text-[8px] font-bold text-[#C6FF34]">
+                          Added
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-2 mt-0.5">
                       <span className="font-mono-tech text-[10px] text-zinc-500">
@@ -156,7 +171,8 @@ export function AudioBinPanel({
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>

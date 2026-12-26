@@ -92,6 +92,38 @@ const KEYWORD_EMOJIS: Record<string, string> = {
   export: '📦',
 }
 
+export function getAspectRatioNumeric(
+  aspectRatio: AspectRatio,
+  sourceWidth: number,
+  sourceHeight: number
+): number {
+  const sw = Math.max(2, sourceWidth || 1280)
+  const sh = Math.max(2, sourceHeight || 720)
+  switch (aspectRatio) {
+    case '16:9':
+      return 16 / 9
+    case '4:3':
+      return 4 / 3
+    case '2.35:1':
+      return 2.35
+    case '2:1':
+      return 2
+    case '1.85:1':
+      return 1.85
+    case '9:16':
+      return 9 / 16
+    case '3:4':
+      return 3 / 4
+    case '4:5':
+      return 4 / 5
+    case '1:1':
+      return 1
+    case 'original':
+    default:
+      return sw / sh
+  }
+}
+
 export function getOutputDimensions(
   sourceWidth: number,
   sourceHeight: number,
@@ -100,19 +132,18 @@ export function getOutputDimensions(
 ): { width: number; height: number } {
   const sw = Math.max(2, sourceWidth || 1280)
   const sh = Math.max(2, sourceHeight || 720)
+  const ratio = getAspectRatioNumeric(aspectRatio, sw, sh)
 
   let targetW = sw
   let targetH = sh
-
-  if (aspectRatio === '9:16') {
-    targetW = 1080
-    targetH = 1920
-  } else if (aspectRatio === '1:1') {
-    targetW = 1080
-    targetH = 1080
-  } else if (aspectRatio === '16:9') {
-    targetW = 1920
-    targetH = 1080
+  if (aspectRatio !== 'original') {
+    if (ratio >= 1) {
+      targetW = 1920
+      targetH = targetW / ratio
+    } else {
+      targetH = 1920
+      targetW = targetH * ratio
+    }
   }
 
   // Fit inside maxDimension while keeping dimensions even (required for H.264!)
@@ -186,10 +217,7 @@ export function getExportDimensions(
   const effectiveResolution: ExportResolutionId = canUsePreset ? preset.id : 'source'
   const targetShort = canUsePreset && preset.shortEdge != null ? preset.shortEdge : sourceShort
 
-  let ratio = sw / sh
-  if (aspectRatio === '9:16') ratio = 9 / 16
-  else if (aspectRatio === '1:1') ratio = 1
-  else if (aspectRatio === '16:9') ratio = 16 / 9
+  const ratio = getAspectRatioNumeric(aspectRatio, sw, sh)
 
   const rawW = ratio >= 1 ? targetShort * ratio : targetShort
   const rawH = ratio >= 1 ? targetShort : targetShort / ratio
