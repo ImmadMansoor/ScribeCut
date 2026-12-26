@@ -2,6 +2,7 @@ import type {
   AspectRatio,
   CaptionAnimationId,
   CaptionSettings,
+  ExportResolutionId,
   FontWeightMode,
   FramingSettings,
   KeptSegment,
@@ -119,6 +120,89 @@ export function getOutputDimensions(
   const width = Math.max(2, Math.floor((targetW * scale) / 2) * 2)
   const height = Math.max(2, Math.floor((targetH * scale) / 2) * 2)
   return { width, height }
+}
+
+export interface ExportResolutionPreset {
+  id: ExportResolutionId
+  label: string
+  badge: string
+  /** Target short-edge pixel size (null = match source native resolution) */
+  shortEdge: number | null
+}
+
+export const EXPORT_RESOLUTION_PRESETS: ExportResolutionPreset[] = [
+  { id: 'source', label: 'Source', badge: 'Native', shortEdge: null },
+  { id: '480p', label: '480p', badge: 'SD', shortEdge: 480 },
+  { id: '720p', label: '720p', badge: 'HD', shortEdge: 720 },
+  { id: '960p', label: '960p', badge: 'HD+', shortEdge: 960 },
+  { id: '1080p', label: '1080p', badge: 'FHD', shortEdge: 1080 },
+  { id: '1200p', label: '1200p', badge: 'HD++', shortEdge: 1200 },
+  { id: '1440p', label: '2K', badge: '1440p', shortEdge: 1440 },
+  { id: '3k', label: '3K', badge: '1800p', shortEdge: 1800 },
+  { id: '4k', label: '4K', badge: '2160p', shortEdge: 2160 },
+]
+
+export function getSourceShortEdge(sourceWidth: number, sourceHeight: number): number {
+  const sw = Math.max(2, sourceWidth || 1920)
+  const sh = Math.max(2, sourceHeight || 1080)
+  return Math.min(sw, sh)
+}
+
+export function isExportResolutionAvailable(
+  resolutionId: ExportResolutionId,
+  sourceWidth: number,
+  sourceHeight: number
+): boolean {
+  if (resolutionId === 'source') return true
+  const preset = EXPORT_RESOLUTION_PRESETS.find((p) => p.id === resolutionId)
+  if (!preset || preset.shortEdge === null) return true
+  return preset.shortEdge <= getSourceShortEdge(sourceWidth, sourceHeight)
+}
+
+/**
+ * Computes true export pixel dimensions (even H.264 width/height) from the chosen
+ * resolution preset and aspect ratio, automatically capped so it never upscales
+ * past the source video's native short edge.
+ */
+export function getExportDimensions(
+  sourceWidth: number,
+  sourceHeight: number,
+  aspectRatio: AspectRatio,
+  resolution: ExportResolutionId = 'source'
+): {
+  width: number
+  height: number
+  shortEdge: number
+  effectiveResolution: ExportResolutionId
+} {
+  const sw = Math.max(2, sourceWidth || 1920)
+  const sh = Math.max(2, sourceHeight || 1080)
+  const sourceShort = Math.min(sw, sh)
+
+  const preset = EXPORT_RESOLUTION_PRESETS.find((p) => p.id === resolution)
+  const canUsePreset =
+    preset != null && preset.shortEdge != null && preset.shortEdge <= sourceShort
+
+  const effectiveResolution: ExportResolutionId = canUsePreset ? preset.id : 'source'
+  const targetShort = canUsePreset && preset.shortEdge != null ? preset.shortEdge : sourceShort
+
+  let ratio = sw / sh
+  if (aspectRatio === '9:16') ratio = 9 / 16
+  else if (aspectRatio === '1:1') ratio = 1
+  else if (aspectRatio === '16:9') ratio = 16 / 9
+
+  const rawW = ratio >= 1 ? targetShort * ratio : targetShort
+  const rawH = ratio >= 1 ? targetShort : targetShort / ratio
+
+  const width = Math.max(2, Math.round(rawW / 2) * 2)
+  const height = Math.max(2, Math.round(rawH / 2) * 2)
+
+  return {
+    width,
+    height,
+    shortEdge: Math.min(width, height),
+    effectiveResolution,
+  }
 }
 
 export interface CaptionGroup {

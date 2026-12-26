@@ -574,6 +574,24 @@ export interface CustomFontEntry {
 
 export type AspectRatio = 'original' | '9:16' | '1:1' | '16:9'
 
+export type ExportResolutionId =
+  | 'source'
+  | '480p'
+  | '720p'
+  | '960p'
+  | '1080p'
+  | '1200p'
+  | '1440p'
+  | '3k'
+  | '4k'
+
+export type ExportFps = 24 | 30 | 60
+
+export interface ExportSettings {
+  resolution: ExportResolutionId
+  fps: ExportFps
+}
+
 export interface FramingSettings {
   aspectRatio: AspectRatio
   panX: number // -50..50 (%)

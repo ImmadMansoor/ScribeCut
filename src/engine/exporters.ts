@@ -9,7 +9,9 @@ import {
 import type {
   AudioClip,
   CaptionSettings,
+  ExportFps,
   ExportProgress,
+  ExportResolutionId,
   FramingSettings,
   KeptSegment,
   LutAsset,
@@ -21,7 +23,7 @@ import type {
 } from '../types/editor'
 import {
   buildCaptionGroups,
-  getOutputDimensions,
+  getExportDimensions,
   renderCompositeFrame,
   renderVideoLayerToCanvas,
   type CaptionGroup,
@@ -340,7 +342,8 @@ export async function exportEditedMp4(params: {
   captions: CaptionSettings
   framing: FramingSettings
   baseName: string
-  fps?: number
+  resolution?: ExportResolutionId
+  fps?: ExportFps
   onProgress: (progress: ExportProgress) => void
 }): Promise<void> {
   const {
@@ -353,6 +356,7 @@ export async function exportEditedMp4(params: {
     captions,
     framing,
     baseName,
+    resolution = 'source',
     fps = 30,
     onProgress,
   } = params
@@ -390,11 +394,28 @@ export async function exportEditedMp4(params: {
     throw new Error('Could not initialize primary video asset for export.')
   }
 
-  const { width, height } = getOutputDimensions(
-    firstVideo.videoWidth,
-    firstVideo.videoHeight,
+  // Use the highest short-edge resolution among all timeline clips as source max,
+  // while preserving the primary clip's native aspect ratio when set to 'original'.
+  let maxSourceShort = Math.min(
+    firstVideo.videoWidth || 1920,
+    firstVideo.videoHeight || 1080
+  )
+  videoEls.forEach((v) => {
+    const s = Math.min(v.videoWidth || 0, v.videoHeight || 0)
+    if (s > maxSourceShort) maxSourceShort = s
+  })
+  const firstRatio =
+    (firstVideo.videoWidth || 1920) / Math.max(1, firstVideo.videoHeight || 1080)
+  const effectiveSourceW =
+    firstRatio >= 1 ? Math.round(maxSourceShort * firstRatio) : maxSourceShort
+  const effectiveSourceH =
+    firstRatio >= 1 ? maxSourceShort : Math.round(maxSourceShort / firstRatio)
+
+  const { width, height, effectiveResolution } = getExportDimensions(
+    effectiveSourceW,
+    effectiveSourceH,
     framing.aspectRatio,
-    1080
+    resolution
   )
 
   const canvas = document.createElement('canvas')
@@ -534,7 +555,7 @@ export async function exportEditedMp4(params: {
       const pct = 15 + Math.round(((frameIdx + 1) / totalFrames) * 80)
       onProgress({
         active: true,
-        stage: `Rendering frame ${frameIdx + 1} / ${totalFrames}...`,
+        stage: `Rendering ${width}×${height} (${frameIdx + 1} / ${totalFrames})...`,
         percent: Math.min(96, pct),
       })
     }
@@ -549,8 +570,12 @@ export async function exportEditedMp4(params: {
     throw new Error('Mediabunny finished without producing an MP4 buffer.')
   }
 
+  const resSlug =
+    effectiveResolution === 'source'
+      ? `${Math.min(width, height)}p`
+      : effectiveResolution
   const blob = new Blob([target.buffer], { type: 'video/mp4' })
-  downloadBlob(blob, `${baseName}-scribecut.mp4`)
+  downloadBlob(blob, `${baseName}-${resSlug}-scribecut.mp4`)
 
   onProgress({ active: false, stage: 'Done', percent: 100 })
 }

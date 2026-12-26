@@ -85,6 +85,7 @@ import type {
   ComputeDevice,
   CustomFontEntry,
   ExportProgress,
+  ExportSettings,
   FramingSettings,
   LutAsset,
   MediaAsset,
@@ -246,6 +247,10 @@ export default function App() {
     active: false,
     stage: '',
     percent: 0,
+  })
+  const [exportSettings, setExportSettings] = useState<ExportSettings>({
+    resolution: 'source',
+    fps: 30,
   })
   const [toast, setToast] = useState<string | null>(null)
 
@@ -1325,6 +1330,34 @@ export default function App() {
     [currentEditedTime, totalDuration, selectedTimelineItem, pushHistory, showToast]
   )
 
+  const sourceVideoDimensions = useMemo(() => {
+    if (videoClips.length === 0) return null
+    const firstAsset = assetsById[videoClips[0].assetId]
+    const firstW = firstAsset?.width ?? 0
+    const firstH = firstAsset?.height ?? 0
+    if (firstW <= 0 || firstH <= 0) return null
+
+    let maxShort = Math.min(firstW, firstH)
+    for (const clip of videoClips) {
+      const a = assetsById[clip.assetId]
+      if (a?.width && a?.height) {
+        const s = Math.min(a.width, a.height)
+        if (s > maxShort) maxShort = s
+      }
+    }
+
+    const ratio = firstW / firstH
+    const width =
+      ratio >= 1
+        ? Math.max(2, Math.round((maxShort * ratio) / 2) * 2)
+        : Math.max(2, Math.round(maxShort / 2) * 2)
+    const height =
+      ratio >= 1
+        ? Math.max(2, Math.round(maxShort / 2) * 2)
+        : Math.max(2, Math.round((maxShort / ratio) / 2) * 2)
+    return { width, height }
+  }, [videoClips, assetsById])
+
   const handleExportMp4 = useCallback(async () => {
     if (segments.length === 0) {
       showToast('Add at least one video clip to export.')
@@ -1344,6 +1377,8 @@ export default function App() {
         captions,
         framing,
         baseName,
+        resolution: exportSettings.resolution,
+        fps: exportSettings.fps,
         onProgress: setExportProgress,
       })
       showToast('Exported clean MP4 with zero watermarks!')
@@ -1351,7 +1386,18 @@ export default function App() {
       setExportProgress({ active: false, stage: '', percent: 0 })
       showToast(err instanceof Error ? err.message : 'MP4 export failed')
     }
-  }, [assetsById, videoClips, segments, audioClips, textOverlays, lutsById, captions, framing, showToast])
+  }, [
+    assetsById,
+    videoClips,
+    segments,
+    audioClips,
+    textOverlays,
+    lutsById,
+    captions,
+    framing,
+    exportSettings,
+    showToast,
+  ])
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -2365,6 +2411,8 @@ export default function App() {
               framing={framing}
               silence={silence}
               exportProgress={exportProgress}
+              exportSettings={exportSettings}
+              sourceVideoDimensions={sourceVideoDimensions}
               selectedVideoClip={selectedVideoClip}
               activeVideoClip={activeVideoClip}
               activeVideoClipIndex={activeVideoClipIndex}
@@ -2410,6 +2458,7 @@ export default function App() {
               onOpenFontsTab={() => setLeftTab('text')}
               onFramingChange={setFraming}
               onSilenceChange={handleSilenceChange}
+              onExportSettingsChange={setExportSettings}
               onExportMp4={handleExportMp4}
               onExportSrt={() => {
                 if (!activeTranscriptAsset) return

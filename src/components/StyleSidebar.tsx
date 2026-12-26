@@ -28,7 +28,13 @@ import {
   VolumeX,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { resolveEffectiveCaptionStyle } from '../engine/captionRenderer'
+import {
+  EXPORT_RESOLUTION_PRESETS,
+  getExportDimensions,
+  getSourceShortEdge,
+  isExportResolutionAvailable,
+  resolveEffectiveCaptionStyle,
+} from '../engine/captionRenderer'
 import { getBlendModeMeta } from '../engine/blendModes'
 import { getAllFontOptions } from '../engine/fontManager'
 import { BlendModePicker } from './BlendModePicker'
@@ -58,7 +64,9 @@ import type {
   ClipColorGrade,
   ClipTransition,
   CustomFontEntry,
+  ExportFps,
   ExportProgress,
+  ExportSettings,
   FramingSettings,
   LutAsset,
   MediaAsset,
@@ -76,6 +84,8 @@ interface StyleSidebarProps {
   framing: FramingSettings
   silence: SilenceSettings
   exportProgress: ExportProgress
+  exportSettings: ExportSettings
+  sourceVideoDimensions: { width: number; height: number } | null
   selectedVideoClip: VideoClip | null
   activeVideoClip: VideoClip | null
   activeVideoClipIndex: number
@@ -115,6 +125,7 @@ interface StyleSidebarProps {
   onOpenFontsTab: () => void
   onFramingChange: (next: FramingSettings) => void
   onSilenceChange: (next: SilenceSettings) => void
+  onExportSettingsChange: (next: ExportSettings) => void
   onExportMp4: () => void
   onExportSrt: () => void
   onExportVtt: () => void
@@ -207,6 +218,8 @@ export function StyleSidebar({
   framing,
   silence,
   exportProgress,
+  exportSettings,
+  sourceVideoDimensions,
   selectedVideoClip,
   activeVideoClip,
   activeVideoClipIndex,
@@ -246,6 +259,7 @@ export function StyleSidebar({
   onOpenFontsTab,
   onFramingChange,
   onSilenceChange,
+  onExportSettingsChange,
   onExportMp4,
   onExportSrt,
   onExportVtt,
@@ -2479,7 +2493,20 @@ export function StyleSidebar({
           </>
         )}
 
-        {tab === 'export' && (
+        {tab === 'export' && (() => {
+          const srcW = sourceVideoDimensions?.width ?? 1920
+          const srcH = sourceVideoDimensions?.height ?? 1080
+          const hasSource = sourceVideoDimensions !== null
+          const srcShort = getSourceShortEdge(srcW, srcH)
+          const resolvedDims = getExportDimensions(
+            srcW,
+            srcH,
+            framing.aspectRatio,
+            exportSettings.resolution
+          )
+          const activeResId = resolvedDims.effectiveResolution
+
+          return (
           <div className="space-y-3">
             <div className="border border-[#7F3AED] bg-[#7F3AED]/12 p-3.5">
               <div className="font-display text-xs font-bold uppercase text-white mb-1">
@@ -2487,9 +2514,110 @@ export function StyleSidebar({
               </div>
               <p className="text-[11px] text-zinc-300 leading-relaxed">
                 Encoded locally via Mediabunny (H.264 + AAC) with styled
-                captions, text overlays, cut micro-fades, and layered audio
-                mixing.
+                captions, text overlays, color grading, transitions, and layered
+                audio mixing.
               </p>
+            </div>
+
+            {/* Resolution & Frame Rate Controls */}
+            <div className="border border-[#222229] bg-[#07070A] p-3 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#C6FF34]">
+                  Resolution
+                </span>
+                <span className="font-mono-tech text-[9px] uppercase text-zinc-400">
+                  {hasSource
+                    ? `Source max: ${srcW}×${srcH}`
+                    : 'Import video to detect max'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {EXPORT_RESOLUTION_PRESETS.map((preset) => {
+                  const unlocked =
+                    !hasSource ||
+                    isExportResolutionAvailable(preset.id, srcW, srcH)
+                  const isSelected = activeResId === preset.id
+
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={!unlocked || exportProgress.active}
+                      onClick={() =>
+                        onExportSettingsChange({
+                          ...exportSettings,
+                          resolution: preset.id,
+                        })
+                      }
+                      title={
+                        unlocked
+                          ? `Export at ${preset.label} (${preset.badge})`
+                          : `${preset.label} requires a ${preset.shortEdge}p+ source video (current max: ${srcShort}p)`
+                      }
+                      className={`px-2 py-1.5 border text-left transition-colors ${
+                        isSelected
+                          ? 'bg-[#C6FF34] text-black border-[#C6FF34] cursor-pointer'
+                          : unlocked
+                            ? 'bg-black text-white border-[#252530] hover:border-[#C6FF34]/70 cursor-pointer'
+                            : 'bg-[#09090D] text-zinc-600 border-[#1A1A22] opacity-40 cursor-not-allowed'
+                      }`}
+                    >
+                      <div className="font-mono-tech text-[11px] font-bold leading-tight">
+                        {preset.label}
+                      </div>
+                      <div
+                        className={`font-mono-tech text-[8px] uppercase leading-tight mt-0.5 ${
+                          isSelected ? 'text-black/75 font-bold' : 'text-zinc-500'
+                        }`}
+                      >
+                        {preset.badge}
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {/* Frame Rate */}
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#181822]">
+                <span className="font-mono-tech text-[10px] uppercase tracking-wider text-zinc-400">
+                  Frame Rate
+                </span>
+                <div className="grid grid-cols-3 border border-[#252530] bg-black">
+                  {([24, 30, 60] as ExportFps[]).map((fpsOpt) => (
+                    <button
+                      key={fpsOpt}
+                      type="button"
+                      disabled={exportProgress.active}
+                      onClick={() =>
+                        onExportSettingsChange({
+                          ...exportSettings,
+                          fps: fpsOpt,
+                        })
+                      }
+                      className={`px-2.5 py-1 font-mono-tech text-[10px] font-bold transition-colors cursor-pointer ${
+                        exportSettings.fps === fpsOpt
+                          ? 'bg-[#C6FF34] text-black'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {fpsOpt} fps
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Exact Output Readout */}
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-black border border-[#1E1E28] font-mono-tech text-[10px]">
+                <span className="text-zinc-400 uppercase">Output</span>
+                <span className="text-white font-bold">
+                  {resolvedDims.width} × {resolvedDims.height}
+                  <span className="text-[#C6FF34]">
+                    {' '}
+                    · {exportSettings.fps} FPS
+                  </span>
+                </span>
+              </div>
             </div>
 
             <button
@@ -2503,7 +2631,15 @@ export function StyleSidebar({
               ) : (
                 <Film className="w-4 h-4 stroke-[2.5]" />
               )}
-              {exportProgress.active ? 'Rendering MP4...' : 'Export Edited MP4'}
+              {exportProgress.active
+                ? 'Rendering MP4...'
+                : `Export MP4 (${
+                    activeResId === 'source'
+                      ? `${resolvedDims.shortEdge}p`
+                      : activeResId === '1440p'
+                        ? '2K'
+                        : activeResId.toUpperCase()
+                  })`}
             </button>
 
             {exportProgress.active && (
@@ -2610,7 +2746,8 @@ export function StyleSidebar({
               </div>
             </div>
           </div>
-        )}
+          )
+        })()}
       </div>
     </div>
   )
