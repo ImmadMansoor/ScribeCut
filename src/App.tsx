@@ -8,6 +8,7 @@ import {
   Music,
   Save,
   Scissors,
+  Settings,
   Type,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -17,10 +18,17 @@ import { MediaBinPanel } from './components/MediaBinPanel'
 import { MultiTrackTimeline } from './components/MultiTrackTimeline'
 import { RelinkMediaModal } from './components/RelinkMediaModal'
 import { ResizeHandle } from './components/ResizeHandle'
+import { SettingsModal } from './components/SettingsModal'
 import { StyleSidebar } from './components/StyleSidebar'
 import { TextStudioPanel } from './components/TextStudioPanel'
 import { TranscriptEditor } from './components/TranscriptEditor'
 import { VideoPreview } from './components/VideoPreview'
+import {
+  applyAppPreferencesToDom,
+  loadAppPreferences,
+  saveAppPreferences,
+  type AppPreferences,
+} from './engine/appPreferences'
 import { analyzeMediaAudio, detectSilences } from './engine/audioAnalyzer'
 import { buildCaptionGroups } from './engine/captionRenderer'
 import { createDefaultColorGrade } from './engine/colorGradingEngine'
@@ -48,6 +56,7 @@ import {
 } from './engine/multiTrack'
 import { moveKeyframesAtTime } from './engine/transformEngine'
 import {
+  clearProjectAutosaveDraft,
   deserializeCustomLuts,
   downloadProjectFile,
   loadProjectAutosaveDraft,
@@ -234,10 +243,17 @@ export default function App() {
     return map
   }, [availableLuts])
 
-  const [modelId, setModelId] = useState<WhisperModelId>(
-    'onnx-community/whisper-base.en_timestamped'
+  const [preferences, setPreferences] = useState<AppPreferences>(() =>
+    loadAppPreferences()
   )
-  const [computeDevice, setComputeDevice] = useState<ComputeDevice>('wasm')
+  const [settingsOpen, setSettingsOpen] = useState(false)
+
+  const [modelId, setModelId] = useState<WhisperModelId>(
+    () => loadAppPreferences().defaultModelId
+  )
+  const [computeDevice, setComputeDevice] = useState<ComputeDevice>(
+    () => loadAppPreferences().defaultComputeDevice
+  )
   const [transcription, setTranscription] = useState<TranscriptionProgress>({
     status: 'idle',
     percent: 0,
@@ -248,10 +264,44 @@ export default function App() {
     stage: '',
     percent: 0,
   })
-  const [exportSettings, setExportSettings] = useState<ExportSettings>({
-    resolution: 'source',
-    fps: 30,
+  const [exportSettings, setExportSettings] = useState<ExportSettings>(() => {
+    const p = loadAppPreferences()
+    return {
+      resolution: p.defaultExportResolution,
+      fps: p.defaultExportFps,
+    }
   })
+
+  useEffect(() => {
+    applyAppPreferencesToDom(preferences)
+    saveAppPreferences(preferences)
+  }, [preferences])
+
+  const handlePreferencesChange = useCallback((next: AppPreferences) => {
+    setPreferences((prev) => {
+      if (next.defaultModelId !== prev.defaultModelId) {
+        setModelId(next.defaultModelId)
+      }
+      if (next.defaultComputeDevice !== prev.defaultComputeDevice) {
+        setComputeDevice(next.defaultComputeDevice)
+      }
+      if (
+        next.defaultExportResolution !== prev.defaultExportResolution ||
+        next.defaultExportFps !== prev.defaultExportFps
+      ) {
+        setExportSettings({
+          resolution: next.defaultExportResolution,
+          fps: next.defaultExportFps,
+        })
+      }
+      return next
+    })
+  }, [])
+
+  const handleClearAutosaveDraft = useCallback(() => {
+    clearProjectAutosaveDraft()
+    setAutosaveDraft(null)
+  }, [])
   const [toast, setToast] = useState<string | null>(null)
 
   const [isPlaying, setIsPlaying] = useState(false)
@@ -1644,14 +1694,26 @@ export default function App() {
 
   // Silent debounced auto-save to localStorage every 3.5s while editing
   useEffect(() => {
-    if (!inStudio || (videoClips.length === 0 && audioClips.length === 0)) return
+    if (
+      !inStudio ||
+      !preferences.autoSaveDrafts ||
+      (videoClips.length === 0 && audioClips.length === 0)
+    ) {
+      return
+    }
     const timer = window.setTimeout(() => {
       const snap = buildCurrentProjectSnapshot()
       saveProjectAutosaveDraft(snap)
       setAutosaveDraft(snap)
     }, 3500)
     return () => window.clearTimeout(timer)
-  }, [inStudio, videoClips.length, audioClips.length, buildCurrentProjectSnapshot])
+  }, [
+    inStudio,
+    preferences.autoSaveDrafts,
+    videoClips.length,
+    audioClips.length,
+    buildCurrentProjectSnapshot,
+  ])
 
   const finalizeLoadedProject = useCallback(
     async (project: ScribeCutProjectFile, linkedFiles: Record<string, File>) => {
@@ -1828,7 +1890,18 @@ export default function App() {
           onResumeAutosave={
             autosaveDraft ? () => beginLoadProject(autosaveDraft) : undefined
           }
+          onOpenSettings={() => setSettingsOpen(true)}
         />
+        {settingsOpen && (
+          <SettingsModal
+            preferences={preferences}
+            autosaveDraftName={autosaveDraft?.name ?? null}
+            onChangePreferences={handlePreferencesChange}
+            onClearAutosaveDraft={handleClearAutosaveDraft}
+            onNotify={showToast}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
         {pendingProjectLoad && (
           <RelinkMediaModal
             project={pendingProjectLoad.project}
@@ -1856,6 +1929,11 @@ export default function App() {
             onCancel={() => setPendingProjectLoad(null)}
           />
         )}
+        {toast && (
+          <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg bg-[#C6FF34] text-black border-2 border-black font-mono-tech text-xs font-bold uppercase tracking-wide shadow-2xl">
+            {toast}
+          </div>
+        )}
       </>
     )
   }
@@ -1873,7 +1951,7 @@ export default function App() {
         <img
           src="./header-strip.jpg"
           alt=""
-          className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-80"
+          className="sc-studio-header-img pointer-events-none absolute inset-0 w-full h-full object-cover opacity-80"
         />
 
         <div className="relative z-10 flex items-center gap-3 min-w-0">
@@ -1925,6 +2003,16 @@ export default function App() {
           >
             <FolderOpen className="w-3 h-3 text-[#7F3AED]" />
             Open
+          </button>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            title="Studio Settings (Dark/Light Mode, Rounded/Boxy UI, Defaults)"
+            aria-label="Open Studio Settings"
+            className="inline-flex items-center gap-1.5 rounded-md font-mono-tech text-[10px] font-bold uppercase tracking-wider text-zinc-200 hover:text-[#C6FF34] bg-black/75 border border-[#2A2A34] hover:border-[#C6FF34] p-1.5 sm:px-2.5 transition-colors cursor-pointer"
+          >
+            <Settings className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Settings</span>
           </button>
           <input
             ref={projectFileInputRef}
@@ -2029,7 +2117,7 @@ export default function App() {
                     <t.icon className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{t.label}</span>
                     {t.count > 0 && (
-                      <span className="text-[9px] px-1 bg-[#1C1C24] text-zinc-300 hidden xl:inline">
+                      <span className="text-[9px] px-1 rounded bg-[#1C1C24] text-zinc-300 hidden xl:inline">
                         {t.count}
                       </span>
                     )}
@@ -2596,6 +2684,18 @@ export default function App() {
             )
           }
           onCancel={() => setPendingProjectLoad(null)}
+        />
+      )}
+
+      {/* Settings Modal */}
+      {settingsOpen && (
+        <SettingsModal
+          preferences={preferences}
+          autosaveDraftName={autosaveDraft?.name ?? null}
+          onChangePreferences={handlePreferencesChange}
+          onClearAutosaveDraft={handleClearAutosaveDraft}
+          onNotify={showToast}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 

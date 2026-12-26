@@ -1130,13 +1130,13 @@ export function VideoPreview({
         ))}
       </div>
 
-      {/* Pitch Black Canvas Stage (Fullscreen-capable) */}
+      {/* Pitch Black Canvas Stage (Fullscreen-capable — always dark for accurate video colors) */}
       <div
         ref={stageContainerRef}
         onClick={() => {
           if (totalDuration > 0.05) onPlayingChange(!isPlaying)
         }}
-        className="flex-1 min-h-0 flex items-center justify-center bg-black p-3 cursor-pointer relative overflow-hidden"
+        className="sc-preserve-dark flex-1 min-h-0 flex items-center justify-center bg-black p-3 cursor-pointer relative overflow-hidden"
       >
         {segments.length === 0 ? (
           <div className="flex flex-col items-center justify-center text-center px-6 py-10 rounded-xl border border-[#1E1E26] bg-[#07070A] max-w-sm w-full">

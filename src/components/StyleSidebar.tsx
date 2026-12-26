@@ -576,7 +576,7 @@ export function StyleSidebar({
                 </span>
               </div>
 
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="sc-preserve-dark grid grid-cols-4 gap-1.5">
                 {VISUAL_CAPTION_PRESETS.map((p) => {
                   const active = !editingTextOverlay && captions.preset === p.id
                   const animMeta = CAPTION_ANIMATIONS.find(

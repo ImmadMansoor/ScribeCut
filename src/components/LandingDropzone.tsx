@@ -1,4 +1,12 @@
-import { ArrowUpRight, FolderOpen, History, Layers, Scissors, Upload } from 'lucide-react'
+import {
+  ArrowUpRight,
+  FolderOpen,
+  History,
+  Layers,
+  Scissors,
+  Settings,
+  Upload,
+} from 'lucide-react'
 import { useRef, useState } from 'react'
 import { LightningBolt } from './EditorialDecor'
 
@@ -8,6 +16,7 @@ interface LandingDropzoneProps {
   onLoadProjectFile?: (file: File) => void
   autosaveDraftName?: string | null
   onResumeAutosave?: () => void
+  onOpenSettings?: () => void
 }
 
 export function LandingDropzone({
@@ -16,6 +25,7 @@ export function LandingDropzone({
   onLoadProjectFile,
   autosaveDraftName,
   onResumeAutosave,
+  onOpenSettings,
 }: LandingDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const projectInputRef = useRef<HTMLInputElement>(null)
@@ -27,39 +37,50 @@ export function LandingDropzone({
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-black text-white relative overflow-hidden">
+    <div className="sc-landing-root min-h-screen flex flex-col bg-black text-white relative overflow-hidden">
       {/* Real ElevenLabs-inspired directional motion-blur & film-grain artwork */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
         <img
           src="./hero-bg.jpg"
           alt=""
-          className="w-full h-full object-cover object-center opacity-90 scale-[1.02]"
+          className="sc-landing-bg-img w-full h-full object-cover object-center opacity-90 scale-[1.02]"
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/45 to-black/25" />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40" />
+        <div className="sc-landing-bg-veil absolute inset-0 bg-gradient-to-r from-black/85 via-black/45 to-black/25" />
+        <div className="sc-landing-bg-veil absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40" />
       </div>
 
-      {/* Clean Sharp Top Bar */}
-      <header className="relative z-10 w-full border-b border-white/15 bg-black/50 backdrop-blur-md px-6 sm:px-10 h-16 flex items-center justify-between">
+      {/* Clean Top Bar */}
+      <header className="sc-landing-header relative z-10 w-full border-b border-white/15 bg-black/50 backdrop-blur-md px-6 sm:px-10 h-16 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 bg-[#C6FF34] text-black flex items-center justify-center">
+          <div className="w-8 h-8 rounded-md bg-[#C6FF34] text-black flex items-center justify-center">
             <Scissors className="w-4 h-4 stroke-[2.5]" />
           </div>
           <span className="font-display font-bold text-xl tracking-tight text-white uppercase">
             ScribeCut
           </span>
-          <span className="hidden sm:inline-block font-mono-tech text-[11px] uppercase tracking-widest px-2.5 py-0.5 border border-[#7F3AED] text-[#C6FF34] bg-black/70">
+          <span className="hidden sm:inline-block rounded-md font-mono-tech text-[11px] uppercase tracking-widest px-2.5 py-0.5 border border-[#7F3AED] text-[#C6FF34] bg-black/70">
             STUDIO / MIT
           </span>
         </div>
 
-        <div className="flex items-center gap-5 font-mono-tech text-[11px] uppercase tracking-wider text-zinc-200">
+        <div className="flex items-center gap-3 sm:gap-4 font-mono-tech text-[11px] uppercase tracking-wider text-zinc-200">
           <span className="hidden md:inline-block text-zinc-300">
-            MULTI-TRACK + WHISPER AI
+            MULTI-TRACK + SCRIBE AI
           </span>
-          <span className="px-2.5 py-1 bg-white text-black font-bold">
+          <span className="sc-offline-badge px-2.5 py-1 rounded-md bg-white text-black font-bold">
             100% OFFLINE
           </span>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title="Open ScribeCut Settings (Theme, Rounded/Boxy UI, Defaults)"
+              className="px-2.5 py-1.5 rounded-md border border-white/20 bg-black/70 hover:border-[#C6FF34] text-zinc-200 hover:text-[#C6FF34] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Settings</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -174,7 +195,7 @@ export function LandingDropzone({
               handleFiles(e.dataTransfer.files)
             }}
             onClick={() => inputRef.current?.click()}
-            className={`relative z-10 w-full max-w-[460px] min-h-[410px] asymm-drop-frame border flex flex-col items-center justify-center p-10 text-center cursor-pointer transition-all overflow-hidden backdrop-blur-xl ${
+            className={`sc-landing-dropcard relative z-10 w-full max-w-[460px] min-h-[410px] asymm-drop-frame border flex flex-col items-center justify-center p-10 text-center cursor-pointer transition-all overflow-hidden backdrop-blur-xl ${
               dragging
                 ? 'border-[#C6FF34] bg-[#C6FF34]/15'
                 : 'border-white/25 bg-black/68 hover:border-[#C6FF34]'
