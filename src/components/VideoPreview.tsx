@@ -165,7 +165,7 @@ export function VideoPreview({
   return (
     <div className="flex flex-col h-full bg-[#060608] overflow-hidden">
       {/* Sharp Module Header */}
-      <div className="px-4 py-2.5 border-b border-[#222229] bg-black flex items-center justify-between gap-2">
+      <div className="px-4 py-2.5 border-b border-[#222229] bg-black flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <span className="font-mono-tech text-[11px] font-bold text-[#7F3AED]">
             02
@@ -193,10 +193,10 @@ export function VideoPreview({
         </div>
       </div>
 
-      {/* Pitch Black Canvas Stage */}
+      {/* Pitch Black Canvas Stage — fluidly scales while locking exact aspect ratio */}
       <div
         onClick={() => onPlayingChange(!isPlaying)}
-        className="flex-1 min-h-[240px] flex items-center justify-center bg-black p-4 cursor-pointer relative overflow-hidden"
+        className="flex-1 min-h-0 flex items-center justify-center bg-black p-3 cursor-pointer relative overflow-hidden"
       >
         <video
           ref={videoRef}
@@ -214,7 +214,7 @@ export function VideoPreview({
         />
         <canvas
           ref={canvasRef}
-          className="max-w-full max-h-full border border-[#262630] object-contain"
+          className="max-w-full max-h-full w-auto h-auto border border-[#262630] object-contain"
           style={{
             aspectRatio: `${previewDims.width} / ${previewDims.height}`,
           }}
@@ -248,7 +248,7 @@ export function VideoPreview({
           className="w-full h-1 bg-[#222229] cursor-pointer"
         />
 
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <button
               type="button"

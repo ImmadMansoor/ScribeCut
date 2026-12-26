@@ -1,6 +1,7 @@
-import { ArrowLeft, Film, Loader2, Scissors } from 'lucide-react'
+import { ArrowLeft, Film, LayoutPanelLeft, Loader2, Scissors } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LandingDropzone } from './components/LandingDropzone'
+import { ResizeHandle } from './components/ResizeHandle'
 import { StyleSidebar } from './components/StyleSidebar'
 import { TranscriptEditor } from './components/TranscriptEditor'
 import { VideoPreview } from './components/VideoPreview'
@@ -55,6 +56,54 @@ const DEFAULT_SILENCE: SilenceSettings = {
   paddingMs: 80,
 }
 
+interface WorkspaceLayout {
+  leftPct: number
+  rightPct: number
+  waveformHeight: number
+}
+
+const DEFAULT_LAYOUT: WorkspaceLayout = {
+  leftPct: 42,
+  rightPct: 25,
+  waveformHeight: 118,
+}
+
+const LAYOUT_STORAGE_KEY = 'scribecut.workspaceLayout.v1'
+const MIN_LEFT_PCT = 22
+const MIN_CENTER_PCT = 22
+const MIN_RIGHT_PCT = 18
+const MIN_WAVEFORM_PX = 96
+const MAX_WAVEFORM_PX = 280
+
+function clampLayout(raw: Partial<WorkspaceLayout>): WorkspaceLayout {
+  let leftPct =
+    typeof raw.leftPct === 'number' && Number.isFinite(raw.leftPct)
+      ? raw.leftPct
+      : DEFAULT_LAYOUT.leftPct
+  let rightPct =
+    typeof raw.rightPct === 'number' && Number.isFinite(raw.rightPct)
+      ? raw.rightPct
+      : DEFAULT_LAYOUT.rightPct
+  const waveformHeight =
+    typeof raw.waveformHeight === 'number' && Number.isFinite(raw.waveformHeight)
+      ? Math.max(MIN_WAVEFORM_PX, Math.min(MAX_WAVEFORM_PX, raw.waveformHeight))
+      : DEFAULT_LAYOUT.waveformHeight
+
+  leftPct = Math.max(MIN_LEFT_PCT, Math.min(100 - MIN_CENTER_PCT - MIN_RIGHT_PCT, leftPct))
+  rightPct = Math.max(MIN_RIGHT_PCT, Math.min(100 - MIN_CENTER_PCT - leftPct, rightPct))
+  return { leftPct, rightPct, waveformHeight }
+}
+
+function loadSavedLayout(): WorkspaceLayout {
+  try {
+    const raw = window.localStorage.getItem(LAYOUT_STORAGE_KEY)
+    if (!raw) return DEFAULT_LAYOUT
+    return clampLayout(JSON.parse(raw) as Partial<WorkspaceLayout>)
+  } catch {
+    return DEFAULT_LAYOUT
+  }
+}
+
 export default function App() {
   const [file, setFile] = useState<File | null>(null)
   const [videoUrl, setVideoUrl] = useState<string | null>(null)
@@ -95,8 +144,67 @@ export default function App() {
     nonce: number
   } | null>(null)
 
+  const [layout, setLayout] = useState<WorkspaceLayout>(loadSavedLayout)
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  )
+
   const workerRef = useRef<Worker | null>(null)
   const jobIdRef = useRef(0)
+  const workspaceColRef = useRef<HTMLDivElement>(null)
+  const workspaceRowRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)')
+    const sync = () => setIsDesktop(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layout))
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [layout])
+
+  const handleDragLeftDivider = useCallback((deltaPx: number) => {
+    const rowWidth = workspaceRowRef.current?.clientWidth ?? 0
+    if (rowWidth <= 0) return
+    const deltaPct = (deltaPx / rowWidth) * 100
+    setLayout((prev) => {
+      const maxLeft = 100 - prev.rightPct - MIN_CENTER_PCT
+      const nextLeft = Math.max(MIN_LEFT_PCT, Math.min(maxLeft, prev.leftPct + deltaPct))
+      return { ...prev, leftPct: nextLeft }
+    })
+  }, [])
+
+  const handleDragRightDivider = useCallback((deltaPx: number) => {
+    const rowWidth = workspaceRowRef.current?.clientWidth ?? 0
+    if (rowWidth <= 0) return
+    const deltaPct = (deltaPx / rowWidth) * 100
+    setLayout((prev) => {
+      const maxRight = 100 - prev.leftPct - MIN_CENTER_PCT
+      const nextRight = Math.max(MIN_RIGHT_PCT, Math.min(maxRight, prev.rightPct - deltaPct))
+      return { ...prev, rightPct: nextRight }
+    })
+  }, [])
+
+  const handleDragWaveformDivider = useCallback((deltaPx: number) => {
+    const colHeight = workspaceColRef.current?.clientHeight ?? 800
+    const maxWave = Math.max(MIN_WAVEFORM_PX, Math.min(MAX_WAVEFORM_PX, Math.floor(colHeight * 0.42)))
+    setLayout((prev) => ({
+      ...prev,
+      waveformHeight: Math.max(MIN_WAVEFORM_PX, Math.min(maxWave, prev.waveformHeight - deltaPx)),
+    }))
+  }, [])
+
+  const isCustomLayout =
+    Math.abs(layout.leftPct - DEFAULT_LAYOUT.leftPct) > 0.5 ||
+    Math.abs(layout.rightPct - DEFAULT_LAYOUT.rightPct) > 0.5 ||
+    Math.abs(layout.waveformHeight - DEFAULT_LAYOUT.waveformHeight) > 2
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
@@ -587,6 +695,20 @@ export default function App() {
         </div>
 
         <div className="relative z-10 flex items-center gap-3">
+          {isCustomLayout && (
+            <button
+              type="button"
+              onClick={() => {
+                setLayout(DEFAULT_LAYOUT)
+                showToast('Reset workspace panel proportions')
+              }}
+              title="Reset panel sizes to default proportions"
+              className="hidden lg:inline-flex items-center gap-1.5 font-mono-tech text-[10px] uppercase tracking-wider text-zinc-300 hover:text-[#C6FF34] bg-black/70 border border-[#2A2A34] hover:border-[#C6FF34] px-2.5 py-1 transition-colors cursor-pointer"
+            >
+              <LayoutPanelLeft className="w-3 h-3" />
+              Reset Layout
+            </button>
+          )}
           <span className="hidden md:inline-block font-mono-tech text-[10px] uppercase tracking-widest text-zinc-300 bg-black/70 border border-[#2A2A34] px-2.5 py-1">
             LOCAL {transcription.device ? transcription.device.toUpperCase() : 'GPU/CPU'} ENGINE
           </span>
@@ -617,10 +739,19 @@ export default function App() {
           </p>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col bg-[#222229] gap-[1px]">
-          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-[1px] bg-[#222229]">
+        <div
+          ref={workspaceColRef}
+          className="flex-1 min-h-0 flex flex-col bg-black overflow-hidden"
+        >
+          <div
+            ref={workspaceRowRef}
+            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden"
+          >
             {/* 01 / Transcript */}
-            <div className="lg:col-span-5 min-h-0">
+            <div
+              className="min-h-0 min-w-0 shrink-0"
+              style={isDesktop ? { width: `${layout.leftPct}%` } : undefined}
+            >
               <TranscriptEditor
                 tokens={tokens}
                 stats={stats}
@@ -662,8 +793,24 @@ export default function App() {
               />
             </div>
 
+            {isDesktop && (
+              <ResizeHandle
+                orientation="vertical"
+                ariaLabel="Resize transcript and monitor panels"
+                onDrag={handleDragLeftDivider}
+                onReset={() => {
+                  setLayout((prev) => ({
+                    ...prev,
+                    leftPct: DEFAULT_LAYOUT.leftPct,
+                    rightPct: DEFAULT_LAYOUT.rightPct,
+                  }))
+                  showToast('Reset column proportions')
+                }}
+              />
+            )}
+
             {/* 02 / Monitor */}
-            <div className="lg:col-span-4 min-h-0">
+            <div className="flex-1 min-h-0 min-w-0">
               <VideoPreview
                 videoUrl={videoUrl}
                 tokens={tokens}
@@ -680,8 +827,27 @@ export default function App() {
               />
             </div>
 
+            {isDesktop && (
+              <ResizeHandle
+                orientation="vertical"
+                ariaLabel="Resize monitor and inspector panels"
+                onDrag={handleDragRightDivider}
+                onReset={() => {
+                  setLayout((prev) => ({
+                    ...prev,
+                    leftPct: DEFAULT_LAYOUT.leftPct,
+                    rightPct: DEFAULT_LAYOUT.rightPct,
+                  }))
+                  showToast('Reset column proportions')
+                }}
+              />
+            )}
+
             {/* 03 / Inspector */}
-            <div className="lg:col-span-3 min-h-0">
+            <div
+              className="min-h-0 min-w-0 shrink-0"
+              style={isDesktop ? { width: `${layout.rightPct}%` } : undefined}
+            >
               <StyleSidebar
                 captions={captions}
                 framing={framing}
@@ -707,6 +873,19 @@ export default function App() {
             </div>
           </div>
 
+          <ResizeHandle
+            orientation="horizontal"
+            ariaLabel="Resize waveform timeline height"
+            onDrag={handleDragWaveformDivider}
+            onReset={() => {
+              setLayout((prev) => ({
+                ...prev,
+                waveformHeight: DEFAULT_LAYOUT.waveformHeight,
+              }))
+              showToast('Reset waveform height')
+            }}
+          />
+
           {/* 04 / WaveSurfer Waveform */}
           <div className="shrink-0">
             <WaveformTimeline
@@ -715,6 +894,7 @@ export default function App() {
               duration={analysis.duration}
               tokens={tokens}
               currentSourceTime={currentSourceTime}
+              panelHeight={layout.waveformHeight}
               onSeekSource={(sourceTime) =>
                 setSeekRequest({ sourceTime, nonce: Date.now() })
               }

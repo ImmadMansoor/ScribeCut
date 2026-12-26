@@ -11,6 +11,7 @@ interface WaveformTimelineProps {
   duration: number
   tokens: TranscriptToken[]
   currentSourceTime: number
+  panelHeight?: number
   onSeekSource: (sourceTime: number) => void
 }
 
@@ -20,6 +21,7 @@ export function WaveformTimeline({
   duration,
   tokens,
   currentSourceTime,
+  panelHeight = 118,
   onSeekSource,
 }: WaveformTimelineProps) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -28,7 +30,19 @@ export function WaveformTimeline({
   const onSeekRef = useRef(onSeekSource)
   const [zoom, setZoom] = useState(0)
 
-  onSeekRef.current = onSeekSource
+  const waveHeight = Math.max(40, Math.round(panelHeight - 54))
+  const waveHeightRef = useRef(waveHeight)
+
+  useEffect(() => {
+    onSeekRef.current = onSeekSource
+  }, [onSeekSource])
+
+  useEffect(() => {
+    waveHeightRef.current = waveHeight
+    if (wsRef.current) {
+      wsRef.current.setOptions({ height: waveHeight })
+    }
+  }, [waveHeight])
 
   useEffect(() => {
     const el = containerRef.current
@@ -39,7 +53,7 @@ export function WaveformTimeline({
 
     const ws = WaveSurfer.create({
       container: el,
-      height: 56,
+      height: waveHeightRef.current,
       waveColor: '#52525b',
       progressColor: '#C6FF34',
       cursorColor: '#FFFFFF',
@@ -108,8 +122,11 @@ export function WaveformTimeline({
   }, [zoom])
 
   return (
-    <div className="bg-black px-4 py-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+    <div
+      className="bg-black px-4 py-2.5 flex flex-col overflow-hidden"
+      style={{ height: `${panelHeight}px` }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2 shrink-0">
         <div className="flex items-center gap-3">
           <span className="font-mono-tech text-[11px] font-bold text-[#7F3AED]">
             04
@@ -153,7 +170,7 @@ export function WaveformTimeline({
 
       <div
         ref={containerRef}
-        className="w-full bg-[#08080B] border border-[#222229] px-1 py-0.5 overflow-x-auto"
+        className="w-full flex-1 min-h-0 bg-[#08080B] border border-[#222229] px-1 py-0.5 overflow-x-auto"
       />
     </div>
   )
