@@ -50,6 +50,7 @@ export function createBaseTextStyle(
     color: '#FFFFFF',
     activeColor: '#C6FF34',
     opacity: 100,
+    blendMode: 'normal',
     positionX: 50,
     positionY: 78,
     rotation: 0,

@@ -10,6 +10,7 @@ import type {
   TextStyleCore,
   TranscriptToken,
 } from '../types/editor'
+import { toCanvasCompositeOperation } from './blendModes'
 import {
   EASINGS,
   evaluateCombinedMotion,
@@ -399,6 +400,49 @@ function evaluateAnimationMotion(
   }
 }
 
+let cachedBlendCanvas: HTMLCanvasElement | null = null
+
+/**
+ * Composites a single layer onto `targetCtx` with exact CapCut/Photoshop layer
+ * blend mode semantics. When `blendMode === 'normal'`, draws directly with zero
+ * overhead; otherwise renders the full text+stroke+glow+bubble layer onto a
+ * reusable offscreen buffer first so sub-passes never self-blend against each other.
+ */
+function renderWithLayerBlend(
+  targetCtx: CanvasRenderingContext2D,
+  blendMode: TextStyleCore['blendMode'],
+  drawLayer: (ctx: CanvasRenderingContext2D) => void
+): void {
+  const compositeOp = toCanvasCompositeOperation(blendMode)
+  if (compositeOp === 'source-over' || typeof document === 'undefined') {
+    drawLayer(targetCtx)
+    return
+  }
+
+  const cw = targetCtx.canvas.width
+  const ch = targetCtx.canvas.height
+  if (!cachedBlendCanvas) {
+    cachedBlendCanvas = document.createElement('canvas')
+  }
+  if (cachedBlendCanvas.width !== cw || cachedBlendCanvas.height !== ch) {
+    cachedBlendCanvas.width = cw
+    cachedBlendCanvas.height = ch
+  }
+  const offCtx = cachedBlendCanvas.getContext('2d')
+  if (!offCtx) {
+    drawLayer(targetCtx)
+    return
+  }
+
+  offCtx.clearRect(0, 0, cw, ch)
+  drawLayer(offCtx)
+
+  targetCtx.save()
+  targetCtx.globalCompositeOperation = compositeOp
+  targetCtx.drawImage(cachedBlendCanvas, 0, 0)
+  targetCtx.restore()
+}
+
 /**
  * Renders one video frame + crop + auto punch-in zoom + styled auto-captions +
  * standalone Text Overlay clips onto any 2D Canvas (100% WYSIWYG between live preview & MP4 export).
@@ -476,13 +520,15 @@ export function renderCompositeFrame(
     }
     if (activeGroup) {
       const effectiveStyle = resolveEffectiveCaptionStyle(captions, activeGroup.id)
-      drawStyledCaptionGroup(
-        ctx,
-        activeGroup,
-        sourceTime,
-        effectiveStyle,
-        captions.showEmojis,
-        hoverPreviewElapsedSec
+      renderWithLayerBlend(ctx, effectiveStyle.blendMode, (layerCtx) =>
+        drawStyledCaptionGroup(
+          layerCtx,
+          activeGroup,
+          sourceTime,
+          effectiveStyle,
+          captions.showEmojis,
+          hoverPreviewElapsedSec
+        )
       )
     }
   }
@@ -490,7 +536,9 @@ export function renderCompositeFrame(
   // 2. Render Standalone Text Overlays active at editedTime
   for (const overlay of textOverlays) {
     if (editedTime >= overlay.timelineStart && editedTime <= overlay.timelineEnd) {
-      drawTextOverlayClip(ctx, overlay, editedTime, hoverPreviewElapsedSec)
+      renderWithLayerBlend(ctx, overlay.style.blendMode, (layerCtx) =>
+        drawTextOverlayClip(layerCtx, overlay, editedTime, hoverPreviewElapsedSec)
+      )
     }
   }
 }

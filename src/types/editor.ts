@@ -121,6 +121,25 @@ export type TextCaseMode = 'none' | 'upper' | 'lower' | 'title'
 export type TextAlignMode = 'left' | 'center' | 'right'
 export type FontWeightMode = 'normal' | 'bold' | 'black'
 
+export type BlendModeId =
+  | 'normal'
+  | 'darken'
+  | 'multiply'
+  | 'color-burn'
+  | 'lighten'
+  | 'screen'
+  | 'color-dodge'
+  | 'linear-dodge'
+  | 'overlay'
+  | 'soft-light'
+  | 'hard-light'
+  | 'difference'
+  | 'exclusion'
+  | 'hue'
+  | 'saturation'
+  | 'color'
+  | 'luminosity'
+
 export type CaptionAnimationId =
   | 'pop'
   | 'bounce'
@@ -260,6 +279,7 @@ export interface TextStyleCore {
   color: string
   activeColor: string
   opacity: number // 0..100
+  blendMode?: BlendModeId
   positionX: number // 10..90 (% from left)
   positionY: number // 10..90 (% from top)
   rotation: number // -180..180 deg

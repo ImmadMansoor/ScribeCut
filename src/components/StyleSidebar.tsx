@@ -27,7 +27,9 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { resolveEffectiveCaptionStyle } from '../engine/captionRenderer'
+import { getBlendModeMeta } from '../engine/blendModes'
 import { getAllFontOptions } from '../engine/fontManager'
+import { BlendModePicker } from './BlendModePicker'
 import { FontPickerDropdown } from './FontPickerDropdown'
 import {
   createDefaultTextMotion,
@@ -1300,10 +1302,14 @@ export function StyleSidebar({
               )}
             </CollapsibleSection>
 
-            {/* Position, Rotation & Opacity */}
+            {/* Position, Rotation, Opacity & Blend Modes */}
             <CollapsibleSection
               title="Transform & Blend"
-              badge={`${Math.round(activeStyle.positionX)}%, ${Math.round(activeStyle.positionY)}%`}
+              badge={
+                activeStyle.blendMode && activeStyle.blendMode !== 'normal'
+                  ? getBlendModeMeta(activeStyle.blendMode).shortName
+                  : `${Math.round(activeStyle.positionX)}%, ${Math.round(activeStyle.positionY)}%`
+              }
             >
               <div className="text-[10px] text-zinc-400">
                 Tip: Drag directly on the video preview to reposition.
@@ -1399,6 +1405,16 @@ export function StyleSidebar({
                   />
                 </div>
               </div>
+
+              <BlendModePicker
+                value={activeStyle.blendMode}
+                onChange={(blendMode) => patchActiveStyle({ blendMode })}
+                onHoverMode={(blendMode) =>
+                  onHoverPreviewStyle(
+                    blendMode ? { ...activeStyle, blendMode } : null
+                  )
+                }
+              />
             </CollapsibleSection>
 
             {/* Stroke */}
