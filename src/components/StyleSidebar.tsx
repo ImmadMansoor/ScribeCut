@@ -28,6 +28,7 @@ import {
 import { useMemo, useState } from 'react'
 import { resolveEffectiveCaptionStyle } from '../engine/captionRenderer'
 import { getAllFontOptions } from '../engine/fontManager'
+import { FontPickerDropdown } from './FontPickerDropdown'
 import {
   createDefaultTextMotion,
   IN_ANIMATION_PRESETS,
@@ -1007,20 +1008,17 @@ export function StyleSidebar({
                     Preview / Upload
                   </button>
                 </div>
-                <select
+                <FontPickerDropdown
+                  fonts={fontOptions}
                   value={activeStyle.fontFamily}
-                  onChange={(e) =>
-                    patchActiveStyle({ fontFamily: e.target.value })
+                  onChange={(fontFamily) => patchActiveStyle({ fontFamily })}
+                  onHoverFont={(fontFamily) =>
+                    onHoverPreviewStyle(
+                      fontFamily ? { ...activeStyle, fontFamily } : null
+                    )
                   }
-                  className="w-full bg-[#0A0A0E] border border-[#2A2A34] px-2 py-1.5 text-xs text-white focus:outline-none focus:border-[#C6FF34]"
-                  style={{ fontFamily: activeStyle.fontFamily }}
-                >
-                  {fontOptions.map((f) => (
-                    <option key={f.id} value={f.family}>
-                      {f.name} ({f.category})
-                    </option>
-                  ))}
-                </select>
+                  onOpenFontsTab={onOpenFontsTab}
+                />
               </div>
 
               {/* Font Size */}

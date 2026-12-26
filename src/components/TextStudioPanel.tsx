@@ -499,7 +499,17 @@ export function TextStudioPanel({
                 <button
                   key={font.id}
                   type="button"
-                  onClick={() => onSelectFont(font.family)}
+                  onMouseEnter={() =>
+                    onHoverPreviewStyle({
+                      ...activeStyleForPreview,
+                      fontFamily: font.family,
+                    })
+                  }
+                  onMouseLeave={() => onHoverPreviewStyle(null)}
+                  onClick={() => {
+                    onHoverPreviewStyle(null)
+                    onSelectFont(font.family)
+                  }}
                   className={`w-full text-left p-2.5 border transition-colors cursor-pointer ${
                     active
                       ? 'border-[#C6FF34] bg-[#C6FF34]/10'
@@ -507,12 +517,15 @@ export function TextStudioPanel({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="font-mono-tech text-[10px] font-bold uppercase text-white flex items-center gap-1.5">
-                      {active && <Check className="w-3 h-3 text-[#C6FF34]" />}
+                    <span
+                      className="text-base text-white flex items-center gap-1.5 leading-tight"
+                      style={{ fontFamily: font.family }}
+                    >
+                      {active && <Check className="w-3.5 h-3.5 text-[#C6FF34] shrink-0" />}
                       {font.name}
                     </span>
                     <span
-                      className={`font-mono-tech text-[9px] uppercase px-1.5 py-0.5 ${
+                      className={`font-mono-tech text-[9px] uppercase px-1.5 py-0.5 shrink-0 ${
                         font.category === 'Custom'
                           ? 'bg-[#7F3AED]/30 text-[#d8b4fe]'
                           : 'bg-[#18181F] text-zinc-400'
@@ -522,7 +535,7 @@ export function TextStudioPanel({
                     </span>
                   </div>
                   <div
-                    className="text-sm text-zinc-100 leading-snug truncate"
+                    className="text-xs text-zinc-300 leading-snug truncate"
                     style={{ fontFamily: font.family }}
                     title={FONT_PREVIEW_PANGRAM}
                   >
