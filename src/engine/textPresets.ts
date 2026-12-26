@@ -20,6 +20,7 @@ export interface CaptionAnimationMeta {
 }
 
 export const CAPTION_ANIMATIONS: CaptionAnimationMeta[] = [
+  { id: 'none', name: 'None', tagline: 'No word animation', hoverClass: '' },
   { id: 'pop', name: 'Pop', tagline: 'Snappy spring scale', hoverClass: 'sc-anim-pop' },
   { id: 'bounce', name: 'Bounce', tagline: 'Playful jump-in', hoverClass: 'sc-anim-bounce' },
   { id: 'elastic', name: 'Elastic', tagline: 'Rubber-band word spring', hoverClass: 'sc-anim-elastic' },
@@ -31,7 +32,6 @@ export const CAPTION_ANIMATIONS: CaptionAnimationMeta[] = [
   { id: 'glitch', name: 'Glitch', tagline: 'Cyber RGB jitter', hoverClass: 'sc-anim-shake' },
   { id: 'typewriter', name: 'Typewriter', tagline: 'Reveal word-by-word', hoverClass: 'sc-anim-typewriter' },
   { id: 'fade', name: 'Fade', tagline: 'Smooth editorial fade', hoverClass: 'sc-anim-fade' },
-  { id: 'none', name: 'Static', tagline: 'No motion', hoverClass: '' },
 ]
 
 export function createBaseTextStyle(

@@ -2,6 +2,7 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  Ban,
   Bold,
   BookmarkPlus,
   ChevronDown,
@@ -613,40 +614,67 @@ export function StyleSidebar({
                 ]
                   .filter(Boolean)
                   .slice(0, 2)
-                  .join(' • ') || 'static'
+                  .join(' • ') || 'none'
               }
               defaultOpen
             >
-              {/* Sub-tabs: Word | In | Out | Loop */}
-              <div className="grid grid-cols-4 border border-[#262630] bg-[#0A0A0E]">
-                {(
-                  [
-                    { id: 'word', label: 'Word', activeDot: activeStyle.animation !== 'none' },
-                    { id: 'in', label: 'In', activeDot: activeMotion.inPreset !== 'none' },
-                    { id: 'out', label: 'Out', activeDot: activeMotion.outPreset !== 'none' },
-                    { id: 'loop', label: 'Loop', activeDot: activeMotion.loopPreset !== 'none' },
-                  ] as const
-                ).map((at) => (
+              {/* Sub-tabs: Word | In | Out | Loop + Clear All */}
+              <div className="flex items-center gap-1.5">
+                <div className="flex-1 grid grid-cols-4 border border-[#262630] bg-[#0A0A0E]">
+                  {(
+                    [
+                      { id: 'word', label: 'Word', activeDot: activeStyle.animation !== 'none' },
+                      { id: 'in', label: 'In', activeDot: activeMotion.inPreset !== 'none' },
+                      { id: 'out', label: 'Out', activeDot: activeMotion.outPreset !== 'none' },
+                      { id: 'loop', label: 'Loop', activeDot: activeMotion.loopPreset !== 'none' },
+                    ] as const
+                  ).map((at) => (
+                    <button
+                      key={at.id}
+                      type="button"
+                      onClick={() => setAnimTab(at.id)}
+                      className={`py-1.5 font-mono-tech text-[9px] font-bold uppercase inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                        animTab === at.id
+                          ? 'bg-[#C6FF34] text-black'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      <span>{at.label}</span>
+                      {at.activeDot && (
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            animTab === at.id ? 'bg-black' : 'bg-[#C6FF34]'
+                          }`}
+                        />
+                      )}
+                    </button>
+                  ))}
+                </div>
+
+                {(activeStyle.animation !== 'none' ||
+                  activeMotion.inPreset !== 'none' ||
+                  activeMotion.outPreset !== 'none' ||
+                  activeMotion.loopPreset !== 'none') && (
                   <button
-                    key={at.id}
                     type="button"
-                    onClick={() => setAnimTab(at.id)}
-                    className={`py-1.5 font-mono-tech text-[9px] font-bold uppercase inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                      animTab === at.id
-                        ? 'bg-[#C6FF34] text-black'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
+                    title="Remove all Word, In, Out, and Loop animations"
+                    onClick={() => {
+                      onHoverPreviewStyle(null)
+                      patchActiveStyle({
+                        animation: 'none',
+                        motion: {
+                          ...activeMotion,
+                          inPreset: 'none',
+                          outPreset: 'none',
+                          loopPreset: 'none',
+                        },
+                      })
+                    }}
+                    className="px-2 py-1.5 border border-[#262630] hover:border-rose-400 bg-[#0A0A0E] text-zinc-400 hover:text-rose-300 font-mono-tech text-[9px] uppercase cursor-pointer shrink-0"
                   >
-                    <span>{at.label}</span>
-                    {at.activeDot && (
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          animTab === at.id ? 'bg-black' : 'bg-[#C6FF34]'
-                        }`}
-                      />
-                    )}
+                    Clear
                   </button>
-                ))}
+                )}
               </div>
 
               {animTab === 'word' && (
@@ -657,14 +685,21 @@ export function StyleSidebar({
                       <button
                         key={anim.id}
                         type="button"
-                        title={anim.tagline}
+                        title={
+                          active && anim.id !== 'none'
+                            ? `${anim.tagline} (click again to remove)`
+                            : anim.tagline
+                        }
                         onMouseEnter={() =>
                           onHoverPreviewStyle({ ...activeStyle, animation: anim.id })
                         }
                         onMouseLeave={() => onHoverPreviewStyle(null)}
                         onClick={() => {
                           onHoverPreviewStyle(null)
-                          patchActiveStyle({ animation: anim.id })
+                          patchActiveStyle({
+                            animation:
+                              active && anim.id !== 'none' ? 'none' : anim.id,
+                          })
                         }}
                         className={`group sc-hover-card p-1.5 border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
                           active
@@ -673,17 +708,21 @@ export function StyleSidebar({
                         }`}
                       >
                         <div className="h-5 flex items-center justify-center">
-                          <span
-                            className={`sc-hover-anim ${anim.hoverClass} font-display text-[11px] font-bold uppercase ${
-                              anim.id === 'karaoke-pill'
-                                ? 'px-1.5 py-0.2 bg-[#C6FF34] text-black rounded-sm'
-                                : anim.id === 'glow-pulse'
-                                ? 'text-[#22D3EE]'
-                                : 'text-white'
-                            }`}
-                          >
-                            Aa
-                          </span>
+                          {anim.id === 'none' ? (
+                            <Ban className="w-3.5 h-3.5 text-zinc-400" />
+                          ) : (
+                            <span
+                              className={`sc-hover-anim ${anim.hoverClass} font-display text-[11px] font-bold uppercase ${
+                                anim.id === 'karaoke-pill'
+                                  ? 'px-1.5 py-0.2 bg-[#C6FF34] text-black rounded-sm'
+                                  : anim.id === 'glow-pulse'
+                                  ? 'text-[#22D3EE]'
+                                  : 'text-white'
+                              }`}
+                            >
+                              Aa
+                            </span>
+                          )}
                         </div>
                         <div className="font-mono-tech text-[8px] uppercase text-zinc-400 truncate mt-0.5">
                           {anim.name}
@@ -703,7 +742,11 @@ export function StyleSidebar({
                         <button
                           key={anim.id}
                           type="button"
-                          title={anim.tagline}
+                          title={
+                            active && anim.id !== 'none'
+                              ? `${anim.tagline} (click again to remove)`
+                              : anim.tagline
+                          }
                           onMouseEnter={() =>
                             onHoverPreviewStyle({
                               ...activeStyle,
@@ -714,7 +757,11 @@ export function StyleSidebar({
                           onClick={() => {
                             onHoverPreviewStyle(null)
                             patchActiveStyle({
-                              motion: { ...activeMotion, inPreset: anim.id },
+                              motion: {
+                                ...activeMotion,
+                                inPreset:
+                                  active && anim.id !== 'none' ? 'none' : anim.id,
+                              },
                             })
                           }}
                           className={`group sc-hover-card p-1.5 border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
@@ -724,16 +771,20 @@ export function StyleSidebar({
                           }`}
                         >
                           <div className="h-5 flex items-center justify-center">
-                            <span
-                              className={`sc-hover-anim ${anim.hoverClass} font-display text-[11px] font-bold uppercase text-[#C6FF34]`}
-                              style={
-                                anim.slideAngleDeg !== undefined
-                                  ? ({ '--sc-angle': `${anim.slideAngleDeg}deg` } as React.CSSProperties)
-                                  : undefined
-                              }
-                            >
-                              Aa
-                            </span>
+                            {anim.id === 'none' ? (
+                              <Ban className="w-3.5 h-3.5 text-zinc-400" />
+                            ) : (
+                              <span
+                                className={`sc-hover-anim ${anim.hoverClass} font-display text-[11px] font-bold uppercase text-[#C6FF34]`}
+                                style={
+                                  anim.slideAngleDeg !== undefined
+                                    ? ({ '--sc-angle': `${anim.slideAngleDeg}deg` } as React.CSSProperties)
+                                    : undefined
+                                }
+                              >
+                                Aa
+                              </span>
+                            )}
                           </div>
                           <div className="font-mono-tech text-[8px] uppercase text-zinc-400 truncate mt-0.5">
                             {anim.name}
@@ -778,7 +829,11 @@ export function StyleSidebar({
                         <button
                           key={anim.id}
                           type="button"
-                          title={anim.tagline}
+                          title={
+                            active && anim.id !== 'none'
+                              ? `${anim.tagline} (click again to remove)`
+                              : anim.tagline
+                          }
                           onMouseEnter={() =>
                             onHoverPreviewStyle({
                               ...activeStyle,
@@ -789,7 +844,11 @@ export function StyleSidebar({
                           onClick={() => {
                             onHoverPreviewStyle(null)
                             patchActiveStyle({
-                              motion: { ...activeMotion, outPreset: anim.id },
+                              motion: {
+                                ...activeMotion,
+                                outPreset:
+                                  active && anim.id !== 'none' ? 'none' : anim.id,
+                              },
                             })
                           }}
                           className={`group sc-hover-card p-1.5 border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
@@ -799,16 +858,20 @@ export function StyleSidebar({
                           }`}
                         >
                           <div className="h-5 flex items-center justify-center">
-                            <span
-                              className={`sc-hover-anim ${anim.hoverClass} font-display text-[11px] font-bold uppercase text-[#22D3EE]`}
-                              style={
-                                anim.slideAngleDeg !== undefined
-                                  ? ({ '--sc-angle': `${anim.slideAngleDeg}deg` } as React.CSSProperties)
-                                  : undefined
-                              }
-                            >
-                              Aa
-                            </span>
+                            {anim.id === 'none' ? (
+                              <Ban className="w-3.5 h-3.5 text-zinc-400" />
+                            ) : (
+                              <span
+                                className={`sc-hover-anim ${anim.hoverClass} font-display text-[11px] font-bold uppercase text-[#22D3EE]`}
+                                style={
+                                  anim.slideAngleDeg !== undefined
+                                    ? ({ '--sc-angle': `${anim.slideAngleDeg}deg` } as React.CSSProperties)
+                                    : undefined
+                                }
+                              >
+                                Aa
+                              </span>
+                            )}
                           </div>
                           <div className="font-mono-tech text-[8px] uppercase text-zinc-400 truncate mt-0.5">
                             {anim.name}
@@ -853,7 +916,11 @@ export function StyleSidebar({
                         <button
                           key={anim.id}
                           type="button"
-                          title={anim.tagline}
+                          title={
+                            active && anim.id !== 'none'
+                              ? `${anim.tagline} (click again to remove)`
+                              : anim.tagline
+                          }
                           onMouseEnter={() =>
                             onHoverPreviewStyle({
                               ...activeStyle,
@@ -864,7 +931,11 @@ export function StyleSidebar({
                           onClick={() => {
                             onHoverPreviewStyle(null)
                             patchActiveStyle({
-                              motion: { ...activeMotion, loopPreset: anim.id },
+                              motion: {
+                                ...activeMotion,
+                                loopPreset:
+                                  active && anim.id !== 'none' ? 'none' : anim.id,
+                              },
                             })
                           }}
                           className={`group sc-hover-card p-1.5 border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
@@ -874,11 +945,15 @@ export function StyleSidebar({
                           }`}
                         >
                           <div className="h-5 flex items-center justify-center">
-                            <span
-                              className={`sc-hover-anim ${anim.hoverClass} font-display text-[11px] font-bold uppercase text-[#d8b4fe]`}
-                            >
-                              Aa
-                            </span>
+                            {anim.id === 'none' ? (
+                              <Ban className="w-3.5 h-3.5 text-zinc-400" />
+                            ) : (
+                              <span
+                                className={`sc-hover-anim ${anim.hoverClass} font-display text-[11px] font-bold uppercase text-[#d8b4fe]`}
+                              >
+                                Aa
+                              </span>
+                            )}
                           </div>
                           <div className="font-mono-tech text-[8px] uppercase text-zinc-400 truncate mt-0.5">
                             {anim.name}
