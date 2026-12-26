@@ -736,7 +736,7 @@ export default function App() {
         device: resolvedDevice,
         assetId,
         gpuFallbackReason,
-        message: `Booting local Whisper worker (${resolvedDevice.toUpperCase()})...`,
+        message: 'Preparing Scribe Transcriber…',
       })
 
       let worker: Worker
@@ -771,7 +771,7 @@ export default function App() {
             status: 'error',
             percent: 0,
             assetId,
-            message: 'Whisper worker timed out while booting. Click Transcribe AI to retry.',
+            message: 'Transcriber timed out while starting. Click Transcribe AI to retry.',
           })
         }
       }, 12000)
@@ -795,7 +795,7 @@ export default function App() {
           status: 'error',
           percent: 0,
           assetId,
-          message: ev.message || 'Web Worker crashed while loading Whisper.',
+          message: ev.message || 'Transcriber stopped unexpectedly while loading.',
         })
       }
 

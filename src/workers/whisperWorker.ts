@@ -38,9 +38,19 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   })
 }
 
-function formatMb(bytes?: number): string {
-  if (!bytes || bytes <= 0) return ''
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+function getFriendlyModelName(modelId: string): string {
+  switch (modelId) {
+    case 'onnx-community/whisper-base.en_timestamped':
+      return 'Scribe Lite'
+    case 'onnx-community/whisper-small.en_timestamped':
+      return 'Scribe Pro'
+    case 'onnx-community/whisper-base_timestamped':
+      return 'Scribe Lite Global'
+    case 'onnx-community/whisper-small_timestamped':
+      return 'Scribe Pro Global'
+    default:
+      return 'Scribe Transcriber'
+  }
 }
 
 async function getPipeline(
@@ -51,12 +61,14 @@ async function getPipeline(
     return cachedPipe
   }
 
+  const modelLabel = getFriendlyModelName(modelId)
+
   self.postMessage({
     type: 'progress',
     status: 'loading-model',
     percent: 8,
     device: targetDevice,
-    message: `Loading ${modelId.split('/').pop()} on ${targetDevice.toUpperCase()}...`,
+    message: `Preparing ${modelLabel}…`,
   })
 
   const fileProgress = new Map<string, { loaded: number; total: number }>()
@@ -80,7 +92,6 @@ async function getPipeline(
         total?: number
         file?: string
       }) => {
-        const fname = info.file ? info.file.split('/').pop() : 'weights'
         if (info.file && typeof info.loaded === 'number' && typeof info.total === 'number') {
           fileProgress.set(info.file, { loaded: info.loaded, total: info.total })
         }
@@ -94,36 +105,26 @@ async function getPipeline(
 
         const pct =
           totalSum > 0
-            ? Math.min(95, Math.max(8, Math.round((loadedSum / totalSum) * 85) + 8))
+            ? Math.min(35, Math.max(8, Math.round((loadedSum / totalSum) * 26) + 8))
             : typeof info.progress === 'number'
-              ? Math.min(95, Math.max(8, Math.round(info.progress)))
+              ? Math.min(35, Math.max(8, Math.round(info.progress * 0.26) + 8))
               : 12
 
-        if (info.status === 'initiate' || info.status === 'download') {
+        if (info.status === 'initiate' || info.status === 'download' || info.status === 'progress') {
           self.postMessage({
             type: 'progress',
             status: 'loading-model',
             percent: pct,
             device: targetDevice,
-            message: `Fetching ${fname} (${targetDevice.toUpperCase()})...`,
-          })
-        } else if (info.status === 'progress') {
-          const sizeStr =
-            totalSum > 0 ? ` • ${formatMb(loadedSum)} / ${formatMb(totalSum)}` : ''
-          self.postMessage({
-            type: 'progress',
-            status: 'loading-model',
-            percent: pct,
-            device: targetDevice,
-            message: `Downloading ${fname}${sizeStr}`,
+            message: `Preparing ${modelLabel}…`,
           })
         } else if (info.status === 'ready') {
           self.postMessage({
             type: 'progress',
             status: 'loading-model',
-            percent: 96,
+            percent: 38,
             device: targetDevice,
-            message: `Model ready on ${targetDevice.toUpperCase()}`,
+            message: `${modelLabel} ready — listening to speech…`,
           })
         }
       },
@@ -309,13 +310,13 @@ self.addEventListener('message', async (event: MessageEvent<TranscribeRequest>) 
 
     for (let idx = 0; idx < spans.length; idx++) {
       const span = spans[idx]
-      const pct = 15 + Math.round((idx / Math.max(1, spans.length)) * 80)
+      const pct = 40 + Math.round((idx / Math.max(1, spans.length)) * 56)
       self.postMessage({
         type: 'progress',
         status: 'transcribing',
         percent: pct,
         device: targetDevice,
-        message: `Transcribing speech block ${idx + 1} / ${spans.length} on ${targetDevice.toUpperCase()}...`,
+        message: `Transcribing speech (${idx + 1} / ${spans.length})…`,
       })
 
       const spanWords = await transcribeSpanSafely(

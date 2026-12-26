@@ -305,3 +305,102 @@ input[type='range'] {
   66% { color: #F472B6; }
   100% { color: #C6FF34; }
 }
+
+/* AI Transcribing Skeleton Loader — Google AI Overview-style sweeping glow */
+.sc-ai-shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: #13131b;
+  border: 1px solid rgba(127, 58, 237, 0.14);
+}
+
+.sc-ai-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-120%);
+  background: linear-gradient(
+    105deg,
+    transparent 12%,
+    rgba(127, 58, 237, 0.28) 36%,
+    rgba(198, 255, 52, 0.42) 50%,
+    rgba(127, 58, 237, 0.22) 64%,
+    transparent 88%
+  );
+  animation: sc-ai-shimmer-sweep 1.85s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation-delay: var(--sc-shimmer-delay, 0ms);
+  will-change: transform;
+}
+
+.sc-ai-shimmer-silence {
+  background-color: rgba(245, 158, 11, 0.08);
+  border-color: rgba(245, 158, 11, 0.24);
+}
+
+.sc-ai-shimmer-silence::after {
+  background: linear-gradient(
+    105deg,
+    transparent 15%,
+    rgba(245, 158, 11, 0.24) 42%,
+    rgba(198, 255, 52, 0.36) 52%,
+    transparent 85%
+  );
+}
+
+@keyframes sc-ai-shimmer-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(140%);
+  }
+}
+
+.sc-ai-progress-bar {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(90deg, #7F3AED 0%, #C6FF34 100%);
+  box-shadow: 0 0 10px rgba(198, 255, 52, 0.35);
+}
+
+.sc-ai-progress-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.65) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: sc-ai-shimmer-sweep 1.25s linear infinite;
+}
+
+/* Live audio equalizer bars while transcribing */
+.sc-eq-bar {
+  width: 2.5px;
+  border-radius: 1px;
+  background-color: #C6FF34;
+  transform-origin: bottom;
+  animation: sc-eq-pulse 0.85s ease-in-out infinite;
+}
+
+@keyframes sc-eq-pulse {
+  0%, 100% {
+    transform: scaleY(0.28);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-ai-shimmer::after,
+  .sc-ai-progress-bar::after,
+  .sc-eq-bar {
+    animation: none !important;
+  }
+}
