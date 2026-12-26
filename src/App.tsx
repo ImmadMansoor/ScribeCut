@@ -864,7 +864,7 @@ export default function App() {
             terminateWorker()
             showToast('WebGPU disconnected — retrying cleanly on CPU (WASM)...')
             setComputeDevice('wasm')
-            runWhisperTranscription(
+            runWhisper(
               assetId,
               selectedModel,
               'wasm',
