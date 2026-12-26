@@ -5,6 +5,12 @@ import type {
   TranscriptToken,
   VideoClip,
 } from '../types/editor'
+import {
+  clampSpeedRate,
+  computeEffectiveSpanDuration,
+  mapSegmentEditedOffsetToSource,
+  mapSegmentSourceToEditedOffset,
+} from './speedEngine'
 import { splitKeyframesAtTime } from './transformEngine'
 
 export const MIN_CLIP_DURATION = 0.15
@@ -55,43 +61,59 @@ export function computeProjectSegments(
       }
     }
 
+    const speedRate = clampSpeedRate(clip.speed?.rate ?? 1)
+    const reverse = Boolean(clip.speed?.reverse)
+    const preservePitch = clip.speed?.preservePitch ?? true
+    const rampPoints =
+      clip.speed?.rampPoints && clip.speed.rampPoints.length >= 2
+        ? clip.speed.rampPoints
+        : undefined
+    const clipSourceDuration = Math.max(0.04, clipEnd - clipStart)
+
+    const keptRanges: { start: number; end: number }[] = []
     let cursor = clipStart
     for (const cut of mergedCuts) {
       if (cut.start > cursor + 0.04) {
-        const len = cut.start - cursor
-        segments.push({
-          id: `${clip.id}-seg-${cutIndex}`,
-          clipId: clip.id,
-          assetId: clip.assetId,
-          start: cursor,
-          end: cut.start,
-          editedStart: editedCursor,
-          editedEnd: editedCursor + len,
-          cutIndex,
-          volume: clip.volume,
-          muted: clip.muted,
-        })
-        editedCursor += len
-        cutIndex++
+        keptRanges.push({ start: cursor, end: cut.start })
       }
       cursor = Math.max(cursor, cut.end)
     }
-
     if (clipEnd - cursor > 0.04) {
-      const len = clipEnd - cursor
+      keptRanges.push({ start: cursor, end: clipEnd })
+    }
+
+    const orderedRanges = reverse ? [...keptRanges].reverse() : keptRanges
+    for (const r of orderedRanges) {
+      const editedLen = Math.max(
+        0.04,
+        computeEffectiveSpanDuration(
+          r.start,
+          r.end,
+          clipStart,
+          clipSourceDuration,
+          speedRate,
+          rampPoints
+        )
+      )
       segments.push({
         id: `${clip.id}-seg-${cutIndex}`,
         clipId: clip.id,
         assetId: clip.assetId,
-        start: cursor,
-        end: clipEnd,
+        start: r.start,
+        end: r.end,
         editedStart: editedCursor,
-        editedEnd: editedCursor + len,
+        editedEnd: editedCursor + editedLen,
         cutIndex,
         volume: clip.volume,
         muted: clip.muted,
+        speedRate,
+        reverse,
+        preservePitch,
+        rampPoints,
+        clipSourceStart: clipStart,
+        clipSourceDuration,
       })
-      editedCursor += len
+      editedCursor += editedLen
       cutIndex++
     }
   }
@@ -122,28 +144,47 @@ export function editedToProjectPosition(
   sourceTime: number
   assetId: string | null
   clipId: string | null
+  instantSpeed: number
 } {
   if (segments.length === 0) {
-    return { segment: null, sourceTime: 0, assetId: null, clipId: null }
+    return {
+      segment: null,
+      sourceTime: 0,
+      assetId: null,
+      clipId: null,
+      instantSpeed: 1,
+    }
   }
   const clamped = Math.max(0, editedTime)
   for (const seg of segments) {
     if (clamped >= seg.editedStart - 0.0005 && clamped <= seg.editedEnd + 0.0005) {
-      const offset = Math.max(0, Math.min(seg.end - seg.start, clamped - seg.editedStart))
+      const offsetEd = Math.max(0, Math.min(seg.editedEnd - seg.editedStart, clamped - seg.editedStart))
+      const mapped = mapSegmentEditedOffsetToSource(
+        offsetEd,
+        seg.start,
+        seg.end,
+        seg.clipSourceStart,
+        seg.clipSourceDuration,
+        seg.speedRate,
+        seg.reverse,
+        seg.rampPoints
+      )
       return {
         segment: seg,
-        sourceTime: seg.start + offset,
+        sourceTime: mapped.sourceTime,
         assetId: seg.assetId,
         clipId: seg.clipId,
+        instantSpeed: mapped.instantSpeed,
       }
     }
   }
   const last = segments[segments.length - 1]
   return {
     segment: last,
-    sourceTime: last.end,
+    sourceTime: last.reverse ? last.start : last.end,
     assetId: last.assetId,
     clipId: last.clipId,
+    instantSpeed: last.speedRate,
   }
 }
 
@@ -155,12 +196,22 @@ export function clipSourceToEditedTime(
   const clipSegs = segments.filter((s) => s.clipId === clipId)
   if (clipSegs.length === 0) return null
   for (const seg of clipSegs) {
-    if (sourceTime < seg.start) {
-      return seg.editedStart
-    }
     if (sourceTime >= seg.start && sourceTime <= seg.end) {
-      return seg.editedStart + (sourceTime - seg.start)
+      const offsetEd = mapSegmentSourceToEditedOffset(
+        sourceTime,
+        seg.start,
+        seg.end,
+        seg.clipSourceStart,
+        seg.clipSourceDuration,
+        seg.speedRate,
+        seg.reverse,
+        seg.rampPoints
+      )
+      return seg.editedStart + offsetEd
     }
+  }
+  if (!clipSegs[0].reverse && sourceTime < clipSegs[0].start) {
+    return clipSegs[0].editedStart
   }
   return clipSegs[clipSegs.length - 1].editedEnd
 }
@@ -280,7 +331,17 @@ export function splitVideoClipAtEditedTime(
   )
   if (!hitSeg) return null
 
-  const splitSource = hitSeg.start + (editedTime - hitSeg.editedStart)
+  const mapped = mapSegmentEditedOffsetToSource(
+    editedTime - hitSeg.editedStart,
+    hitSeg.start,
+    hitSeg.end,
+    hitSeg.clipSourceStart,
+    hitSeg.clipSourceDuration,
+    hitSeg.speedRate,
+    hitSeg.reverse,
+    hitSeg.rampPoints
+  )
+  const splitSource = mapped.sourceTime
   if (
     splitSource - clip.sourceStart < MIN_CLIP_DURATION ||
     clip.sourceEnd - splitSource < MIN_CLIP_DURATION

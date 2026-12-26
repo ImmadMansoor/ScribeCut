@@ -18,14 +18,18 @@ import {
   buildCaptionGroups,
   getOutputDimensions,
   renderCompositeFrame,
+  renderVideoLayerToCanvas,
   type CaptionGroup,
+  type TransitionBlendInput,
 } from '../engine/captionRenderer'
 import {
   editedToProjectPosition,
   getProjectDuration,
   getVideoClipRanges,
 } from '../engine/multiTrack'
+import { mapSegmentSourceToEditedOffset } from '../engine/speedEngine'
 import { formatTime } from '../engine/timeline'
+import { applyTransitionEasing } from '../engine/transitionEngine'
 import type {
   AspectRatio,
   AudioClip,
@@ -107,6 +111,8 @@ export function VideoPreview({
   const lastReportedTimeRef = useRef<number>(-1)
   const onTimeUpdateRef = useRef(onTimeUpdate)
   const onPlayingChangeRef = useRef(onPlayingChange)
+  const transOutCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const transOutCapturedForClipRef = useRef<string | null>(null)
 
   useEffect(() => {
     onTimeUpdateRef.current = onTimeUpdate
@@ -139,6 +145,11 @@ export function VideoPreview({
 
   const videoClipsById = useMemo(
     () => new Map(videoClips.map((c) => [c.id, c])),
+    [videoClips]
+  )
+
+  const clipOrderIndex = useMemo(
+    () => new Map(videoClips.map((c, idx) => [c.id, idx])),
     [videoClips]
   )
 
@@ -511,68 +522,146 @@ export function VideoPreview({
 
         if (seg && currentEd < videoEnd - 0.01) {
           const activeVideo = videoPoolRef.current.get(seg.assetId)
+          const hasRamp = Boolean(seg.rampPoints && seg.rampPoints.length >= 2)
+          const targetRate = Math.max(0.15, Math.min(8, currentPos.instantSpeed))
 
-          // Switch active video element if needed
-          if (playingAssetIdRef.current !== seg.assetId) {
-            pauseAllVideos()
-            if (activeVideo) {
-              activeVideo.muted = muted || seg.muted
-              activeVideo.volume = Math.max(0, Math.min(1, seg.volume))
-              activeVideo.currentTime = currentPos.sourceTime
-              playingAssetIdRef.current = seg.assetId
-              activeVideo.play().catch(() => {})
-            }
-          }
-
-          if (activeVideo && !activeVideo.paused && activeVideo.readyState >= 2) {
-            activeVideo.muted = muted || seg.muted
-            activeVideo.volume = Math.max(0, Math.min(1, seg.volume))
-            const srcT = activeVideo.currentTime
-
-            if (srcT >= seg.end - 0.025) {
-              // Advance to next segment seamlessly
-              const nextSegIdx = segments.findIndex((s) => s.id === seg.id) + 1
-              if (nextSegIdx < segments.length) {
-                const nextSeg = segments[nextSegIdx]
-                currentEd = nextSeg.editedStart
-                editedTimeRef.current = currentEd
-                if (nextSeg.assetId === seg.assetId) {
-                  activeVideo.currentTime = nextSeg.start
-                } else {
-                  pauseAllVideos()
-                  const nextVid = videoPoolRef.current.get(nextSeg.assetId)
-                  if (nextVid) {
-                    nextVid.muted = muted || nextSeg.muted
-                    nextVid.volume = Math.max(0, Math.min(1, nextSeg.volume))
-                    nextVid.currentTime = nextSeg.start
-                    playingAssetIdRef.current = nextSeg.assetId
-                    nextVid.play().catch(() => {})
-                  }
-                }
-              } else if (totalDuration > videoEnd + 0.05) {
-                pauseAllVideos()
-                currentEd = videoEnd
-                editedTimeRef.current = currentEd
-                lastWallClockRef.current = now
-              } else {
-                pauseAllVideos()
-                stopAllAudioTrackNodes()
-                editedTimeRef.current = totalDuration
-                lastReportedTimeRef.current = totalDuration
-                setEditedTime(totalDuration)
-                onPlayingChangeRef.current(false)
-                rafId = requestAnimationFrame(tick)
-                return
-              }
-            } else if (srcT >= seg.start - 0.05) {
-              currentEd = seg.editedStart + Math.max(0, srcT - seg.start)
-              editedTimeRef.current = currentEd
-            }
-          } else {
-            // Fallback wall-clock advance while video buffers
-            const dt = Math.min(0.05, (now - (lastWallClockRef.current || now)) / 1000)
+          if (seg.reverse) {
+            // Reverse playback steps cleanly via wall-clock and seeks backward
+            if (activeVideo && !activeVideo.paused) activeVideo.pause()
+            const dt = Math.min(0.06, (now - (lastWallClockRef.current || now)) / 1000)
             currentEd = Math.min(totalDuration, currentEd + dt)
             editedTimeRef.current = currentEd
+            const revPos = editedToProjectPosition(currentEd, segments)
+            if (activeVideo && revPos.assetId === seg.assetId) {
+              if (Math.abs(activeVideo.currentTime - revPos.sourceTime) > 0.015) {
+                activeVideo.currentTime = Math.max(
+                  0,
+                  Math.min(activeVideo.duration || revPos.sourceTime, revPos.sourceTime)
+                )
+              }
+            }
+          } else {
+            // Switch active video element if needed
+            if (playingAssetIdRef.current !== seg.assetId) {
+              pauseAllVideos()
+              if (activeVideo) {
+                activeVideo.muted = muted || seg.muted
+                activeVideo.volume = Math.max(0, Math.min(1, seg.volume))
+                activeVideo.playbackRate = targetRate
+                if ('preservesPitch' in activeVideo) {
+                  activeVideo.preservesPitch = seg.preservePitch
+                }
+                activeVideo.currentTime = currentPos.sourceTime
+                playingAssetIdRef.current = seg.assetId
+                activeVideo.play().catch(() => {})
+              }
+            }
+
+            if (activeVideo && !activeVideo.paused && activeVideo.readyState >= 2) {
+              activeVideo.muted = muted || seg.muted
+              activeVideo.volume = Math.max(0, Math.min(1, seg.volume))
+              if (Math.abs(activeVideo.playbackRate - targetRate) > 0.03) {
+                activeVideo.playbackRate = targetRate
+              }
+              if ('preservesPitch' in activeVideo && activeVideo.preservesPitch !== seg.preservePitch) {
+                activeVideo.preservesPitch = seg.preservePitch
+              }
+              const srcT = activeVideo.currentTime
+
+              if (srcT >= seg.end - 0.025 * Math.max(1, targetRate)) {
+                // Capture outgoing clip's tail frame right before crossing a cut with a transition
+                const nextSegIdx = segments.findIndex((s) => s.id === seg.id) + 1
+                if (nextSegIdx < segments.length) {
+                  const nextSeg = segments[nextSegIdx]
+                  const nextClip = videoClipsById.get(nextSeg.clipId)
+                  if (
+                    nextSeg.clipId !== seg.clipId &&
+                    nextClip?.transitionIn &&
+                    nextClip.transitionIn.id !== 'none'
+                  ) {
+                    if (!transOutCanvasRef.current) {
+                      transOutCanvasRef.current = document.createElement('canvas')
+                    }
+                    const tc = transOutCanvasRef.current
+                    tc.width = previewDims.width
+                    tc.height = previewDims.height
+                    const tctx = tc.getContext('2d')
+                    const prevClip = videoClipsById.get(seg.clipId) ?? null
+                    if (tctx) {
+                      const prevStart = videoClipRanges.get(seg.clipId)?.editedStart ?? 0
+                      renderVideoLayerToCanvas(
+                        tctx,
+                        activeVideo,
+                        seg,
+                        framing,
+                        currentEd,
+                        prevClip,
+                        Math.max(0, currentEd - prevStart),
+                        lutsById,
+                        colorCompareMode
+                      )
+                      transOutCapturedForClipRef.current = nextSeg.clipId
+                    }
+                  }
+
+                  currentEd = nextSeg.editedStart
+                  editedTimeRef.current = currentEd
+                  if (nextSeg.assetId === seg.assetId && !nextSeg.reverse) {
+                    activeVideo.currentTime = nextSeg.start
+                    activeVideo.playbackRate = Math.max(0.15, Math.min(8, nextSeg.speedRate))
+                  } else {
+                    pauseAllVideos()
+                    if (!nextSeg.reverse) {
+                      const nextVid = videoPoolRef.current.get(nextSeg.assetId)
+                      if (nextVid) {
+                        nextVid.muted = muted || nextSeg.muted
+                        nextVid.volume = Math.max(0, Math.min(1, nextSeg.volume))
+                        nextVid.playbackRate = Math.max(0.15, Math.min(8, nextSeg.speedRate))
+                        nextVid.currentTime = nextSeg.start
+                        playingAssetIdRef.current = nextSeg.assetId
+                        nextVid.play().catch(() => {})
+                      }
+                    }
+                  }
+                } else if (totalDuration > videoEnd + 0.05) {
+                  pauseAllVideos()
+                  currentEd = videoEnd
+                  editedTimeRef.current = currentEd
+                  lastWallClockRef.current = now
+                } else {
+                  pauseAllVideos()
+                  stopAllAudioTrackNodes()
+                  editedTimeRef.current = totalDuration
+                  lastReportedTimeRef.current = totalDuration
+                  setEditedTime(totalDuration)
+                  onPlayingChangeRef.current(false)
+                  rafId = requestAnimationFrame(tick)
+                  return
+                }
+              } else if (srcT >= seg.start - 0.05) {
+                if (!hasRamp && Math.abs(seg.speedRate - 1) < 0.005) {
+                  currentEd = seg.editedStart + Math.max(0, srcT - seg.start)
+                } else {
+                  const edOff = mapSegmentSourceToEditedOffset(
+                    srcT,
+                    seg.start,
+                    seg.end,
+                    seg.clipSourceStart,
+                    seg.clipSourceDuration,
+                    seg.speedRate,
+                    false,
+                    seg.rampPoints
+                  )
+                  currentEd = seg.editedStart + edOff
+                }
+                editedTimeRef.current = currentEd
+              }
+            } else {
+              // Fallback wall-clock advance while video buffers
+              const dt = Math.min(0.05, (now - (lastWallClockRef.current || now)) / 1000)
+              currentEd = Math.min(totalDuration, currentEd + dt)
+              editedTimeRef.current = currentEd
+            }
           }
           lastWallClockRef.current = now
         } else {
@@ -610,10 +699,74 @@ export function VideoPreview({
           const activeClip = drawPos.clipId
             ? videoClipsById.get(drawPos.clipId) ?? null
             : null
-          const clipStart = drawPos.clipId
-            ? videoClipRanges.get(drawPos.clipId)?.editedStart ?? 0
-            : 0
+          const activeRange = drawPos.clipId
+            ? videoClipRanges.get(drawPos.clipId)
+            : undefined
+          const clipStart = activeRange?.editedStart ?? 0
           const clipLocalTime = Math.max(0, currentEd - clipStart)
+
+          // Live A -> B transition blending when inside incoming clip's transition window
+          let transitionBlend: TransitionBlendInput | null = null
+          if (
+            activeClip?.transitionIn &&
+            activeClip.transitionIn.id !== 'none' &&
+            canvasMode !== 'crop'
+          ) {
+            const cIdx = clipOrderIndex.get(activeClip.id) ?? 0
+            const prevClip = cIdx > 0 ? videoClips[cIdx - 1] : null
+            const maxTransDur = Math.min(
+              activeClip.transitionIn.duration,
+              (activeRange?.duration ?? 1) * 0.8
+            )
+            if (prevClip && clipLocalTime < maxTransDur && maxTransDur > 0.05) {
+              let fromFrame: CanvasImageSource | null = null
+              // If previous clip uses a different video asset, render its live video element;
+              // otherwise use the captured outgoing tail frame from crossing the cut.
+              if (prevClip.assetId !== activeClip.assetId) {
+                const prevVid = videoPoolRef.current.get(prevClip.assetId)
+                if (prevVid && prevVid.readyState >= 2) {
+                  if (!transOutCanvasRef.current) {
+                    transOutCanvasRef.current = document.createElement('canvas')
+                  }
+                  const tc = transOutCanvasRef.current
+                  if (tc.width !== previewDims.width || tc.height !== previewDims.height) {
+                    tc.width = previewDims.width
+                    tc.height = previewDims.height
+                  }
+                  const tctx = tc.getContext('2d')
+                  if (tctx) {
+                    renderVideoLayerToCanvas(
+                      tctx,
+                      prevVid,
+                      null,
+                      framing,
+                      currentEd,
+                      prevClip,
+                      0,
+                      lutsById,
+                      colorCompareMode
+                    )
+                    fromFrame = tc
+                  }
+                }
+              } else if (
+                transOutCanvasRef.current &&
+                transOutCapturedForClipRef.current === activeClip.id
+              ) {
+                fromFrame = transOutCanvasRef.current
+              }
+
+              if (fromFrame) {
+                const rawP = Math.max(0, Math.min(1, clipLocalTime / maxTransDur))
+                transitionBlend = {
+                  fromFrame,
+                  transitionId: activeClip.transitionIn.id,
+                  progress: applyTransitionEasing(rawP, activeClip.transitionIn.easing),
+                }
+              }
+            }
+          }
+
           const hoverElapsed =
             hoverPreviewStyle && hoverStartMsRef.current !== null && !isPlaying
               ? ((now - hoverStartMsRef.current) / 1000) % 1.6
@@ -633,7 +786,8 @@ export function VideoPreview({
             clipLocalTime,
             canvasMode === 'crop',
             lutsById,
-            colorCompareMode
+            colorCompareMode,
+            transitionBlend
           )
         }
       }
@@ -668,7 +822,9 @@ export function VideoPreview({
     canvasMode,
     lutsById,
     colorCompareMode,
+    videoClips,
     videoClipsById,
+    clipOrderIndex,
     videoClipRanges,
     pauseAllVideos,
     stopAllAudioTrackNodes,

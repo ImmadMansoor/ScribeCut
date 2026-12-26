@@ -10,6 +10,7 @@ import type {
   TextOverlayClip,
   TextStyleCore,
   TranscriptToken,
+  TransitionId,
   VideoClip,
 } from '../types/editor'
 import { toCanvasCompositeOperation } from './blendModes'
@@ -30,6 +31,7 @@ import {
   resolveClipTransformAtTime,
   resolveTextOverlayTransformAtTime,
 } from './transformEngine'
+import { renderTransitionCanvas } from './transitionEngine'
 
 export interface CaptionPresetMeta {
   id: CaptionSettings['preset']
@@ -415,6 +417,171 @@ function evaluateAnimationMotion(
 
 let cachedBlendCanvas: HTMLCanvasElement | null = null
 let cachedVideoStageCanvas: HTMLCanvasElement | null = null
+let cachedTransitionInCanvas: HTMLCanvasElement | null = null
+
+export interface TransitionBlendInput {
+  fromFrame: CanvasImageSource
+  transitionId: TransitionId
+  /** Eased transition progress in [0, 1] */
+  progress: number
+}
+
+/**
+ * Renders ONLY the video layer (transform + crop + color grade + mask) onto `targetCtx`.
+ * Used to capture outgoing/incoming clip frames for A -> B transitions.
+ */
+export function renderVideoLayerToCanvas(
+  targetCtx: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  activeSegment: KeptSegment | null,
+  framing: FramingSettings,
+  editedTime: number,
+  activeVideoClip?: VideoClip | null,
+  clipLocalTime = 0,
+  lutsById?: Record<string, LutAsset>,
+  colorCompareMode: 'graded' | 'original' | 'split' = 'graded'
+): void {
+  const cw = targetCtx.canvas.width
+  const ch = targetCtx.canvas.height
+  targetCtx.fillStyle = '#050608'
+  targetCtx.fillRect(0, 0, cw, ch)
+
+  const vw = video.videoWidth || 1280
+  const vh = video.videoHeight || 720
+
+  const resolvedTransform = resolveClipTransformAtTime(activeVideoClip, clipLocalTime)
+  const geom = computeVideoDrawGeometry(
+    vw,
+    vh,
+    cw,
+    ch,
+    framing,
+    activeSegment,
+    resolvedTransform,
+    activeVideoClip?.crop
+  )
+
+  const drawTransformedVideo = (ctx2: CanvasRenderingContext2D) => {
+    ctx2.save()
+    ctx2.globalAlpha = geom.opacity
+    ctx2.imageSmoothingEnabled = true
+    ctx2.imageSmoothingQuality = 'high'
+    ctx2.translate(geom.centerX, geom.centerY)
+    if (Math.abs(geom.rotationDeg) > 0.01) {
+      ctx2.rotate((geom.rotationDeg * Math.PI) / 180)
+    }
+    ctx2.scale(
+      geom.scaleX * (geom.flipH ? -1 : 1),
+      geom.scaleY * (geom.flipV ? -1 : 1)
+    )
+    ctx2.drawImage(
+      video,
+      geom.sx,
+      geom.sy,
+      geom.sw,
+      geom.sh,
+      -geom.dw / 2,
+      -geom.dh / 2,
+      geom.dw,
+      geom.dh
+    )
+    ctx2.restore()
+  }
+
+  const colorGrade = activeVideoClip?.colorGrade
+  const hasActiveGrade =
+    Boolean(colorGrade) &&
+    !isColorGradeNeutral(colorGrade) &&
+    colorCompareMode !== 'original'
+  const mask = activeVideoClip?.mask
+  const hasActiveMask = isMaskActive(mask)
+
+  if (!hasActiveGrade && !hasActiveMask) {
+    drawTransformedVideo(targetCtx)
+    return
+  }
+
+  if (typeof document === 'undefined') {
+    drawTransformedVideo(targetCtx)
+    return
+  }
+
+  if (!cachedVideoStageCanvas) {
+    cachedVideoStageCanvas = document.createElement('canvas')
+  }
+  if (
+    cachedVideoStageCanvas.width !== cw ||
+    cachedVideoStageCanvas.height !== ch
+  ) {
+    cachedVideoStageCanvas.width = cw
+    cachedVideoStageCanvas.height = ch
+  }
+  const stageCtx = cachedVideoStageCanvas.getContext('2d')
+  if (!stageCtx) {
+    drawTransformedVideo(targetCtx)
+    return
+  }
+
+  stageCtx.clearRect(0, 0, cw, ch)
+  drawTransformedVideo(stageCtx)
+
+  let videoOutputCanvas: HTMLCanvasElement = cachedVideoStageCanvas
+  if (hasActiveGrade && colorGrade) {
+    const activeLut =
+      colorGrade.lutId && lutsById ? lutsById[colorGrade.lutId] ?? null : null
+    const gradedCanvas = applyColorGradeToCanvas(
+      cachedVideoStageCanvas,
+      colorGrade,
+      activeLut,
+      editedTime
+    )
+
+    if (colorCompareMode === 'split') {
+      const halfW = Math.floor(cw / 2)
+      targetCtx.save()
+      targetCtx.drawImage(cachedVideoStageCanvas, 0, 0, halfW, ch, 0, 0, halfW, ch)
+      targetCtx.drawImage(
+        gradedCanvas,
+        halfW,
+        0,
+        cw - halfW,
+        ch,
+        halfW,
+        0,
+        cw - halfW,
+        ch
+      )
+      targetCtx.strokeStyle = '#C6FF34'
+      targetCtx.lineWidth = Math.max(2, cw * 0.0025)
+      targetCtx.beginPath()
+      targetCtx.moveTo(halfW, 0)
+      targetCtx.lineTo(halfW, ch)
+      targetCtx.stroke()
+      targetCtx.restore()
+      if (hasActiveMask && mask) {
+        const masked = applyMaskToCanvas(gradedCanvas, mask)
+        targetCtx.drawImage(
+          masked,
+          halfW,
+          0,
+          cw - halfW,
+          ch,
+          halfW,
+          0,
+          cw - halfW,
+          ch
+        )
+      }
+      return
+    }
+    videoOutputCanvas = gradedCanvas
+  }
+
+  if (hasActiveMask && mask) {
+    videoOutputCanvas = applyMaskToCanvas(videoOutputCanvas, mask)
+  }
+  targetCtx.drawImage(videoOutputCanvas, 0, 0)
+}
 
 /**
  * Composites a single layer onto `targetCtx` with exact CapCut/Photoshop layer
@@ -477,7 +644,8 @@ export function renderCompositeFrame(
   clipLocalTime = 0,
   cropPreviewMode = false,
   lutsById?: Record<string, LutAsset>,
-  colorCompareMode: 'graded' | 'original' | 'split' = 'graded'
+  colorCompareMode: 'graded' | 'original' | 'split' = 'graded',
+  transitionBlend?: TransitionBlendInput | null
 ): void {
   const cw = ctx.canvas.width
   const ch = ctx.canvas.height
@@ -521,117 +689,68 @@ export function renderCompositeFrame(
     return
   }
 
-  const resolvedTransform = resolveClipTransformAtTime(activeVideoClip, clipLocalTime)
-  const geom = computeVideoDrawGeometry(
-    vw,
-    vh,
-    cw,
-    ch,
-    framing,
-    activeSegment,
-    resolvedTransform,
-    activeVideoClip?.crop
-  )
-
-  const drawTransformedVideo = (targetCtx: CanvasRenderingContext2D) => {
-    targetCtx.save()
-    targetCtx.globalAlpha = geom.opacity
-    targetCtx.imageSmoothingEnabled = true
-    targetCtx.imageSmoothingQuality = 'high'
-    targetCtx.translate(geom.centerX, geom.centerY)
-    if (Math.abs(geom.rotationDeg) > 0.01) {
-      targetCtx.rotate((geom.rotationDeg * Math.PI) / 180)
-    }
-    targetCtx.scale(
-      geom.scaleX * (geom.flipH ? -1 : 1),
-      geom.scaleY * (geom.flipV ? -1 : 1)
-    )
-    targetCtx.drawImage(
-      video,
-      geom.sx,
-      geom.sy,
-      geom.sw,
-      geom.sh,
-      -geom.dw / 2,
-      -geom.dh / 2,
-      geom.dw,
-      geom.dh
-    )
-    targetCtx.restore()
-  }
-
-  const colorGrade = activeVideoClip?.colorGrade
-  const hasActiveGrade =
-    Boolean(colorGrade) &&
-    !isColorGradeNeutral(colorGrade) &&
-    colorCompareMode !== 'original'
-  const mask = activeVideoClip?.mask
-  const hasActiveMask = isMaskActive(mask)
-
-  if (!hasActiveGrade && !hasActiveMask) {
-    // Fast zero-copy path
-    drawTransformedVideo(ctx)
-  } else if (typeof document !== 'undefined') {
-    if (!cachedVideoStageCanvas) {
-      cachedVideoStageCanvas = document.createElement('canvas')
+  if (
+    transitionBlend &&
+    transitionBlend.transitionId !== 'none' &&
+    typeof document !== 'undefined'
+  ) {
+    if (!cachedTransitionInCanvas) {
+      cachedTransitionInCanvas = document.createElement('canvas')
     }
     if (
-      cachedVideoStageCanvas.width !== cw ||
-      cachedVideoStageCanvas.height !== ch
+      cachedTransitionInCanvas.width !== cw ||
+      cachedTransitionInCanvas.height !== ch
     ) {
-      cachedVideoStageCanvas.width = cw
-      cachedVideoStageCanvas.height = ch
+      cachedTransitionInCanvas.width = cw
+      cachedTransitionInCanvas.height = ch
     }
-    const stageCtx = cachedVideoStageCanvas.getContext('2d')
-    if (stageCtx) {
-      stageCtx.clearRect(0, 0, cw, ch)
-      drawTransformedVideo(stageCtx)
-
-      let videoOutputCanvas: HTMLCanvasElement = cachedVideoStageCanvas
-      if (hasActiveGrade && colorGrade) {
-        const activeLut =
-          colorGrade.lutId && lutsById ? lutsById[colorGrade.lutId] ?? null : null
-        const gradedCanvas = applyColorGradeToCanvas(
-          cachedVideoStageCanvas,
-          colorGrade,
-          activeLut,
-          editedTime
-        )
-
-        if (colorCompareMode === 'split') {
-          // Split A/B Compare: Original on Left Half, Graded on Right Half
-          const halfW = Math.floor(cw / 2)
-          ctx.save()
-          ctx.drawImage(cachedVideoStageCanvas, 0, 0, halfW, ch, 0, 0, halfW, ch)
-          ctx.drawImage(gradedCanvas, halfW, 0, cw - halfW, ch, halfW, 0, cw - halfW, ch)
-          ctx.strokeStyle = '#C6FF34'
-          ctx.lineWidth = Math.max(2, cw * 0.0025)
-          ctx.beginPath()
-          ctx.moveTo(halfW, 0)
-          ctx.lineTo(halfW, ch)
-          ctx.stroke()
-          ctx.restore()
-          videoOutputCanvas = gradedCanvas
-        } else {
-          videoOutputCanvas = gradedCanvas
-        }
-      }
-
-      if (colorCompareMode !== 'split' || !hasActiveGrade) {
-        if (hasActiveMask && mask) {
-          videoOutputCanvas = applyMaskToCanvas(videoOutputCanvas, mask)
-        }
-        ctx.drawImage(videoOutputCanvas, 0, 0)
-      } else if (hasActiveMask && mask) {
-        // Re-apply mask cleanly over split view if both split compare and mask are active
-        const masked = applyMaskToCanvas(videoOutputCanvas, mask)
-        ctx.drawImage(masked, Math.floor(cw / 2), 0, cw - Math.floor(cw / 2), ch, Math.floor(cw / 2), 0, cw - Math.floor(cw / 2), ch)
-      }
+    const inCtx = cachedTransitionInCanvas.getContext('2d')
+    if (inCtx) {
+      renderVideoLayerToCanvas(
+        inCtx,
+        video,
+        activeSegment,
+        framing,
+        editedTime,
+        activeVideoClip,
+        clipLocalTime,
+        lutsById,
+        colorCompareMode
+      )
+      renderTransitionCanvas(
+        ctx,
+        transitionBlend.fromFrame,
+        cachedTransitionInCanvas,
+        transitionBlend.transitionId,
+        transitionBlend.progress,
+        cw,
+        ch
+      )
     } else {
-      drawTransformedVideo(ctx)
+      renderVideoLayerToCanvas(
+        ctx,
+        video,
+        activeSegment,
+        framing,
+        editedTime,
+        activeVideoClip,
+        clipLocalTime,
+        lutsById,
+        colorCompareMode
+      )
     }
   } else {
-    drawTransformedVideo(ctx)
+    renderVideoLayerToCanvas(
+      ctx,
+      video,
+      activeSegment,
+      framing,
+      editedTime,
+      activeVideoClip,
+      clipLocalTime,
+      lutsById,
+      colorCompareMode
+    )
   }
 
   // 1. Render Auto-Captions if enabled

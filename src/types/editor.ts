@@ -224,6 +224,62 @@ export interface ClipMask {
   invert: boolean
 }
 
+export type TransitionId =
+  | 'none'
+  | 'crossfade'
+  | 'dip-black'
+  | 'dip-white'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'blur-dissolve'
+  | 'glitch-cut'
+  | 'push-left'
+  | 'push-right'
+  | 'push-up'
+  | 'push-down'
+  | 'flip-h'
+  | 'flip-v'
+  | 'barn-door'
+  | 'quad-split'
+  | 'spin-zoom'
+  | 'wipe-left'
+  | 'wipe-right'
+  | 'clock-wipe'
+  | 'radial-wipe'
+  | 'band-wipe'
+  | 'venetian-blind'
+  | 'circle-iris'
+  | 'diamond-iris'
+  | 'eye-iris'
+
+export type TransitionEasingId =
+  | 'linear'
+  | 'ease-in'
+  | 'ease-out'
+  | 'ease-in-out'
+
+export interface ClipTransition {
+  id: TransitionId
+  duration: number // seconds (0.15..2.0)
+  easing: TransitionEasingId
+}
+
+export interface SpeedRampPoint {
+  /** Normalized progress across clip source duration (0..1) */
+  t: number
+  /** Speed multiplier at this point (0.1..8.0) */
+  speed: number
+}
+
+export interface ClipSpeedConfig {
+  rate: number // constant speed multiplier (0.25..8.0)
+  reverse: boolean
+  preservePitch: boolean
+  /** Optional variable speed curve points (empty = constant rate) */
+  rampPoints?: SpeedRampPoint[]
+  rampPresetId?: string | null
+}
+
 export interface VideoClip {
   id: string
   assetId: string
@@ -237,6 +293,8 @@ export interface VideoClip {
   keyframes?: Keyframe[]
   colorGrade?: ClipColorGrade
   mask?: ClipMask
+  transitionIn?: ClipTransition
+  speed?: ClipSpeedConfig
 }
 
 export interface AudioClip {
@@ -266,6 +324,13 @@ export interface ProjectSegment extends KeptSegment {
   assetId: string
   volume: number
   muted: boolean
+  speedRate: number
+  reverse: boolean
+  preservePitch: boolean
+  rampPoints?: SpeedRampPoint[]
+  /** Offset of this segment inside its parent clip's source span (seconds) */
+  clipSourceStart: number
+  clipSourceDuration: number
 }
 
 export interface EditStats {

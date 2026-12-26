@@ -65,6 +65,7 @@ interface MultiTrackTimelineProps {
     oldLocalTime: number,
     newLocalTime: number
   ) => void
+  onSelectTransitionCut?: (incomingClipId: string) => void
   onCutHighlightToken: (assetId: string, tokenId: string) => void
   onIgnoreHighlightToken: (assetId: string, tokenId: string) => void
   onPreviewHighlightToken: (highlight: TimelineMarkerHighlight) => void
@@ -106,6 +107,7 @@ export function MultiTrackTimeline({
   onMoveTextOverlay,
   onTrimTextOverlay,
   onMoveClipKeyframe,
+  onSelectTransitionCut,
   onCutHighlightToken,
   onIgnoreHighlightToken,
   onPreviewHighlightToken,
@@ -752,9 +754,25 @@ export function MultiTrackTimeline({
                         <span className="font-mono-tech text-[10px] font-semibold text-white truncate">
                           {clip.name}
                         </span>
-                        <span className="font-mono-tech text-[9px] text-[#C6FF34] shrink-0">
-                          {range.duration.toFixed(1)}s
-                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {clip.speed?.reverse && (
+                            <span className="px-1 bg-[#7F3AED] text-white font-mono-tech text-[8px] font-bold uppercase">
+                              REV
+                            </span>
+                          )}
+                          {clip.speed?.rampPoints && clip.speed.rampPoints.length >= 2 ? (
+                            <span className="px-1 bg-amber-400 text-black font-mono-tech text-[8px] font-bold uppercase">
+                              RAMP
+                            </span>
+                          ) : clip.speed && Math.abs(clip.speed.rate - 1) >= 0.02 ? (
+                            <span className="px-1 bg-[#C6FF34]/20 border border-[#C6FF34]/60 text-[#C6FF34] font-mono-tech text-[8px] font-bold">
+                              {clip.speed.rate}x
+                            </span>
+                          ) : null}
+                          <span className="font-mono-tech text-[9px] text-[#C6FF34]">
+                            {range.duration.toFixed(1)}s
+                          </span>
+                        </div>
                       </div>
 
                       {/* Keyframe Diamond Markers on Track V1 */}
@@ -809,6 +827,47 @@ export function MultiTrackTimeline({
                   )
                 })
               )}
+
+              {/* Clickable CapCut-Style Cut Transition Seam Badges between adjacent Video Clips */}
+              {videoClips.slice(1).map((clip) => {
+                const range = videoClipRanges.get(clip.id)
+                if (!range) return null
+                const seamX = range.editedStart * pxPerSec
+                const hasTrans = Boolean(
+                  clip.transitionIn && clip.transitionIn.id !== 'none'
+                )
+                return (
+                  <button
+                    key={`trans-${clip.id}`}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onSelectItem({ kind: 'video', id: clip.id })
+                      onSeekEdited(Math.max(0, range.editedStart - 0.15))
+                      onSelectTransitionCut?.(clip.id)
+                    }}
+                    style={{ left: `${seamX}px` }}
+                    title={
+                      hasTrans
+                        ? `Transition: ${clip.transitionIn?.id} (${clip.transitionIn?.duration.toFixed(2)}s) — click to edit`
+                        : 'Click to add a cut transition between clips'
+                    }
+                    className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 w-4 h-4 rotate-45 border flex items-center justify-center transition-all cursor-pointer ${
+                      hasTrans
+                        ? 'bg-[#C6FF34] border-black shadow-lg scale-105'
+                        : 'bg-black/85 border-[#3A3A48] hover:border-[#C6FF34] hover:bg-[#1C1C26]'
+                    }`}
+                  >
+                    <span
+                      className={`-rotate-45 font-mono-tech text-[8px] font-black leading-none ${
+                        hasTrans ? 'text-black' : 'text-zinc-400'
+                      }`}
+                    >
+                      {hasTrans ? 'T' : '+'}
+                    </span>
+                  </button>
+                )
+              })}
 
               {/* Clickable / Hoverable Filler Word & Silence Highlight Overlays */}
               {highlights.map((h) => {

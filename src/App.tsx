@@ -2,9 +2,11 @@ import {
   ArrowLeft,
   FileText,
   Film,
+  FolderOpen,
   LayoutPanelLeft,
   Loader2,
   Music,
+  Save,
   Scissors,
   Type,
 } from 'lucide-react'
@@ -13,6 +15,7 @@ import { AudioBinPanel } from './components/AudioBinPanel'
 import { LandingDropzone } from './components/LandingDropzone'
 import { MediaBinPanel } from './components/MediaBinPanel'
 import { MultiTrackTimeline } from './components/MultiTrackTimeline'
+import { RelinkMediaModal } from './components/RelinkMediaModal'
 import { ResizeHandle } from './components/ResizeHandle'
 import { StyleSidebar } from './components/StyleSidebar'
 import { TextStudioPanel } from './components/TextStudioPanel'
@@ -44,6 +47,16 @@ import {
   type TimelineMarkerHighlight,
 } from './engine/multiTrack'
 import { moveKeyframesAtTime } from './engine/transformEngine'
+import {
+  deserializeCustomLuts,
+  downloadProjectFile,
+  loadProjectAutosaveDraft,
+  matchFilesToManifests,
+  parseProjectJson,
+  saveProjectAutosaveDraft,
+  serializeProject,
+  type ScribeCutProjectFile,
+} from './engine/projectStorage'
 import { type SpeechBubblePreset } from './engine/speechBubbles'
 import {
   cuesToRawWordChunks,
@@ -68,6 +81,7 @@ import type {
   CanvasInteractionMode,
   CaptionSettings,
   ClipColorGrade,
+  ClipTransition,
   ComputeDevice,
   CustomFontEntry,
   ExportProgress,
@@ -195,6 +209,18 @@ export default function App() {
   const [colorCompareMode, setColorCompareMode] = useState<
     'graded' | 'original' | 'split'
   >('graded')
+  const [focusTabSignal, setFocusTabSignal] = useState<{
+    tab: 'captions' | 'transform' | 'color' | 'cuts' | 'export'
+    nonce: number
+  } | null>(null)
+  const [pendingProjectLoad, setPendingProjectLoad] = useState<{
+    project: ScribeCutProjectFile
+    linkedFiles: Record<string, File>
+  } | null>(null)
+  const [autosaveDraft, setAutosaveDraft] = useState<ScribeCutProjectFile | null>(
+    () => loadProjectAutosaveDraft()
+  )
+  const projectFileInputRef = useRef<HTMLInputElement>(null)
 
   const availableLuts = useMemo(
     () => [...customLuts, ...BUILTIN_LUTS],
@@ -1399,6 +1425,9 @@ export default function App() {
   }, [currentEditedTime, segments, videoClips])
 
   const activeVideoClip = selectedVideoClip ?? playheadVideoClip
+  const activeVideoClipIndex = activeVideoClip
+    ? videoClips.findIndex((c) => c.id === activeVideoClip.id)
+    : -1
   const activeVideoAsset = activeVideoClip
     ? assetsById[activeVideoClip.assetId] ?? null
     : null
@@ -1501,6 +1530,223 @@ export default function App() {
     [showToast]
   )
 
+  const handleApplyTransitionToAllCuts = useCallback(
+    (transition: ClipTransition | undefined) => {
+      setVideoClips((prev) =>
+        prev.map((c, idx) =>
+          idx === 0
+            ? c
+            : {
+                ...c,
+                transitionIn: transition ? structuredClone(transition) : undefined,
+              }
+        )
+      )
+      showToast(
+        transition
+          ? `Applied ${transition.id} transition to all cuts`
+          : 'Cleared transitions from all cuts'
+      )
+    },
+    [showToast]
+  )
+
+  const buildCurrentProjectSnapshot = useCallback((): ScribeCutProjectFile => {
+    const firstName =
+      activeTranscriptAsset?.name ??
+      videoAssets[0]?.name ??
+      'ScribeCut-Project'
+    return serializeProject({
+      name: firstName.replace(/\.[^.]+$/, ''),
+      assetsById,
+      assetOrder,
+      videoClips,
+      audioClips,
+      textOverlays,
+      captions,
+      framing,
+      silence,
+      savedPresets,
+      customLuts,
+    })
+  }, [
+    activeTranscriptAsset,
+    videoAssets,
+    assetsById,
+    assetOrder,
+    videoClips,
+    audioClips,
+    textOverlays,
+    captions,
+    framing,
+    silence,
+    savedPresets,
+    customLuts,
+  ])
+
+  const handleSaveProjectFile = useCallback(() => {
+    if (videoClips.length === 0 && audioClips.length === 0) {
+      showToast('Add at least one clip before saving a project.')
+      return
+    }
+    const project = buildCurrentProjectSnapshot()
+    downloadProjectFile(project)
+    saveProjectAutosaveDraft(project)
+    setAutosaveDraft(project)
+    showToast(`Saved ${project.name}.scribecut`)
+  }, [videoClips.length, audioClips.length, buildCurrentProjectSnapshot, showToast])
+
+  // Silent debounced auto-save to localStorage every 3.5s while editing
+  useEffect(() => {
+    if (!inStudio || (videoClips.length === 0 && audioClips.length === 0)) return
+    const timer = window.setTimeout(() => {
+      const snap = buildCurrentProjectSnapshot()
+      saveProjectAutosaveDraft(snap)
+      setAutosaveDraft(snap)
+    }, 3500)
+    return () => window.clearTimeout(timer)
+  }, [inStudio, videoClips.length, audioClips.length, buildCurrentProjectSnapshot])
+
+  const finalizeLoadedProject = useCallback(
+    async (project: ScribeCutProjectFile, linkedFiles: Record<string, File>) => {
+      setIsPlaying(false)
+      jobIdRef.current++
+      terminateWorker()
+
+      const nextAssets: Record<string, MediaAsset> = {}
+      for (const m of project.mediaManifests) {
+        const existing = assetsRef.current[m.id]
+        const file = linkedFiles[m.id] ?? existing?.file
+        if (!file) continue
+
+        const url = existing?.file === file ? existing.url : URL.createObjectURL(file)
+        let width = m.width
+        let height = m.height
+        let duration = m.duration
+        let thumbnailUrl = existing?.thumbnailUrl
+
+        if (m.kind === 'video' && (!thumbnailUrl || existing?.file !== file)) {
+          try {
+            const probed = await probeVideoFile(url)
+            duration = probed.duration || duration
+            width = probed.width || width
+            height = probed.height || height
+            thumbnailUrl = probed.thumbnailUrl
+          } catch {
+            // Keep manifest metadata fallback
+          }
+        }
+
+        let analysis = existing?.file === file ? existing.analysis : null
+        if (!analysis) {
+          try {
+            analysis = await analyzeMediaAudio(file)
+            if (analysis.duration > 0) duration = analysis.duration
+          } catch {
+            analysis = null
+          }
+        }
+
+        nextAssets[m.id] = {
+          id: m.id,
+          kind: m.kind,
+          name: m.name,
+          file,
+          url,
+          duration,
+          width,
+          height,
+          thumbnailUrl,
+          analysis,
+          analyzing: false,
+          rawWords: m.rawWords ?? [],
+          tokens: m.tokens ?? [],
+        }
+      }
+
+      const restoredLuts = deserializeCustomLuts(project.customLuts)
+      setAssetsById(nextAssets)
+      setAssetOrder(project.assetOrder.filter((id) => Boolean(nextAssets[id])))
+      setVideoClips(project.videoClips ?? [])
+      setAudioClips(project.audioClips ?? [])
+      setTextOverlays(project.textOverlays ?? [])
+      if (project.captions) setCaptions(project.captions)
+      if (project.framing) setFraming(project.framing)
+      if (project.silence) setSilence(project.silence)
+      if (project.savedPresets?.length) {
+        setSavedPresets(project.savedPresets)
+        persistSavedPresets(project.savedPresets)
+      }
+      if (restoredLuts.length > 0) setCustomLuts(restoredLuts)
+
+      const firstVidId =
+        project.assetOrder.find((id) => nextAssets[id]?.kind === 'video') ?? null
+      setActiveTranscriptAssetId(firstVidId)
+      setSelectedTimelineItem(
+        project.videoClips[0]
+          ? { kind: 'video', id: project.videoClips[0].id }
+          : null
+      )
+      setSeekRequest({ editedTime: 0, nonce: Date.now() })
+      setPendingProjectLoad(null)
+      setInStudio(true)
+      showToast(`Opened project "${project.name}"`)
+    },
+    [terminateWorker, showToast]
+  )
+
+  const beginLoadProject = useCallback(
+    (project: ScribeCutProjectFile) => {
+      // Auto-link any manifests already loaded in memory
+      const preLinked: Record<string, File> = {}
+      const loadedFiles = Object.values(assetsRef.current).map((a) => a.file)
+      const matched = matchFilesToManifests(loadedFiles, project.mediaManifests)
+      for (const m of project.mediaManifests) {
+        if (assetsRef.current[m.id]?.file) {
+          preLinked[m.id] = assetsRef.current[m.id].file
+        } else if (matched.has(m.id)) {
+          preLinked[m.id] = matched.get(m.id)!
+        }
+      }
+
+      const missing = project.mediaManifests.filter((m) => !preLinked[m.id])
+      if (missing.length === 0) {
+        void finalizeLoadedProject(project, preLinked)
+      } else {
+        setPendingProjectLoad({ project, linkedFiles: preLinked })
+      }
+    },
+    [finalizeLoadedProject]
+  )
+
+  const handleLoadProjectFile = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text()
+        const project = parseProjectJson(text)
+        beginLoadProject(project)
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Failed to open .scribecut file'
+        )
+      }
+    },
+    [beginLoadProject, showToast]
+  )
+
+  // Ctrl+S / Cmd+S shortcut to save .scribecut project
+  useEffect(() => {
+    if (!inStudio) return
+    const onSaveKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        handleSaveProjectFile()
+      }
+    }
+    window.addEventListener('keydown', onSaveKey)
+    return () => window.removeEventListener('keydown', onSaveKey)
+  }, [inStudio, handleSaveProjectFile])
+
   const selectedAudioClip =
     selectedTimelineItem?.kind === 'audio'
       ? audioClips.find((c) => c.id === selectedTimelineItem.id) ?? null
@@ -1521,16 +1767,50 @@ export default function App() {
 
   if (!inStudio) {
     return (
-      <LandingDropzone
-        onSelectFiles={(files) => {
-          setLeftTab('media')
-          void importMediaFiles(files, true)
-        }}
-        onNewTimeline={() => {
-          setLeftTab('media')
-          setInStudio(true)
-        }}
-      />
+      <>
+        <LandingDropzone
+          onSelectFiles={(files) => {
+            setLeftTab('media')
+            void importMediaFiles(files, true)
+          }}
+          onNewTimeline={() => {
+            setLeftTab('media')
+            setInStudio(true)
+          }}
+          onLoadProjectFile={(file) => void handleLoadProjectFile(file)}
+          autosaveDraftName={autosaveDraft?.name ?? null}
+          onResumeAutosave={
+            autosaveDraft ? () => beginLoadProject(autosaveDraft) : undefined
+          }
+        />
+        {pendingProjectLoad && (
+          <RelinkMediaModal
+            project={pendingProjectLoad.project}
+            linkedFilesByManifestId={pendingProjectLoad.linkedFiles}
+            onProvideFiles={(files) => {
+              setPendingProjectLoad((prev) => {
+                if (!prev) return null
+                const unmatched = prev.project.mediaManifests.filter(
+                  (m) => !prev.linkedFiles[m.id]
+                )
+                const matched = matchFilesToManifests(files, unmatched)
+                const nextLinked = { ...prev.linkedFiles }
+                matched.forEach((f, id) => {
+                  nextLinked[id] = f
+                })
+                return { ...prev, linkedFiles: nextLinked }
+              })
+            }}
+            onConfirmLoad={() =>
+              void finalizeLoadedProject(
+                pendingProjectLoad.project,
+                pendingProjectLoad.linkedFiles
+              )
+            }
+            onCancel={() => setPendingProjectLoad(null)}
+          />
+        )}
+      </>
     )
   }
 
@@ -1580,7 +1860,37 @@ export default function App() {
           </span>
         </div>
 
-        <div className="relative z-10 flex items-center gap-3">
+        <div className="relative z-10 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleSaveProjectFile}
+            disabled={videoClips.length === 0 && audioClips.length === 0}
+            title="Save .scribecut project (Ctrl+S)"
+            className="hidden sm:inline-flex items-center gap-1.5 font-mono-tech text-[10px] font-bold uppercase tracking-wider text-zinc-200 hover:text-[#C6FF34] disabled:opacity-35 bg-black/75 border border-[#2A2A34] hover:border-[#C6FF34] px-2.5 py-1.5 transition-colors cursor-pointer"
+          >
+            <Save className="w-3 h-3" />
+            Save
+          </button>
+          <button
+            type="button"
+            onClick={() => projectFileInputRef.current?.click()}
+            title="Open a .scribecut project file"
+            className="hidden sm:inline-flex items-center gap-1.5 font-mono-tech text-[10px] font-bold uppercase tracking-wider text-zinc-200 hover:text-white bg-black/75 border border-[#2A2A34] hover:border-[#7F3AED] px-2.5 py-1.5 transition-colors cursor-pointer"
+          >
+            <FolderOpen className="w-3 h-3 text-[#7F3AED]" />
+            Open
+          </button>
+          <input
+            ref={projectFileInputRef}
+            type="file"
+            accept=".scribecut,.json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) void handleLoadProjectFile(f)
+              e.target.value = ''
+            }}
+          />
           {isCustomLayout && (
             <button
               type="button"
@@ -2057,6 +2367,7 @@ export default function App() {
               exportProgress={exportProgress}
               selectedVideoClip={selectedVideoClip}
               activeVideoClip={activeVideoClip}
+              activeVideoClipIndex={activeVideoClipIndex}
               activeVideoAsset={activeVideoAsset}
               activeClipEditedStart={activeClipEditedStart}
               activeClipDuration={activeClipDuration}
@@ -2064,6 +2375,7 @@ export default function App() {
               canvasMode={canvasMode}
               availableLuts={availableLuts}
               colorCompareMode={colorCompareMode}
+              focusTabSignal={focusTabSignal}
               selectedAudioClip={selectedAudioClip}
               selectedTextOverlay={selectedTextOverlay}
               selectedCaptionGroupId={selectedCaptionGroupId}
@@ -2075,7 +2387,10 @@ export default function App() {
               onCanvasModeChange={setCanvasMode}
               onColorCompareModeChange={setColorCompareMode}
               onApplyGradeToAllClips={handleApplyGradeToAllClips}
+              onApplyTransitionToAllCuts={handleApplyTransitionToAllCuts}
               onUploadLutFile={(file) => void handleUploadLutFile(file)}
+              onSaveProject={handleSaveProjectFile}
+              onLoadProjectFile={(file) => void handleLoadProjectFile(file)}
               onSeekEdited={(editedTime) =>
                 setSeekRequest({ editedTime, nonce: Date.now() })
               }
@@ -2185,6 +2500,9 @@ export default function App() {
             onMoveTextOverlay={handleMoveTextOverlay}
             onTrimTextOverlay={handleTrimTextOverlay}
             onMoveClipKeyframe={handleMoveClipKeyframe}
+            onSelectTransitionCut={() =>
+              setFocusTabSignal({ tab: 'cuts', nonce: Date.now() })
+            }
             onCutHighlightToken={(assetId, tokenId) => {
               updateAssetTokens(assetId, (prev) =>
                 prev.map((t) => (t.id === tokenId ? { ...t, deleted: true } : t))
@@ -2202,6 +2520,35 @@ export default function App() {
           />
         </div>
       </div>
+
+      {/* Media Relink Modal for .scribecut project loading */}
+      {pendingProjectLoad && (
+        <RelinkMediaModal
+          project={pendingProjectLoad.project}
+          linkedFilesByManifestId={pendingProjectLoad.linkedFiles}
+          onProvideFiles={(files) => {
+            setPendingProjectLoad((prev) => {
+              if (!prev) return null
+              const unmatched = prev.project.mediaManifests.filter(
+                (m) => !prev.linkedFiles[m.id]
+              )
+              const matched = matchFilesToManifests(files, unmatched)
+              const nextLinked = { ...prev.linkedFiles }
+              matched.forEach((f, id) => {
+                nextLinked[id] = f
+              })
+              return { ...prev, linkedFiles: nextLinked }
+            })
+          }}
+          onConfirmLoad={() =>
+            void finalizeLoadedProject(
+              pendingProjectLoad.project,
+              pendingProjectLoad.linkedFiles
+            )
+          }
+          onCancel={() => setPendingProjectLoad(null)}
+        />
+      )}
 
       {/* High-Contrast Studio Toast */}
       {toast && (

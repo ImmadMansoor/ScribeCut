@@ -23,19 +23,23 @@ import {
   buildCaptionGroups,
   getOutputDimensions,
   renderCompositeFrame,
+  renderVideoLayerToCanvas,
   type CaptionGroup,
+  type TransitionBlendInput,
 } from './captionRenderer'
 import {
   editedToProjectPosition,
   getProjectDuration,
   getVideoClipRanges,
 } from './multiTrack'
+import { mapSegmentEditedOffsetToSource } from './speedEngine'
 import {
   formatCuesAsSrt,
   formatCuesAsVtt,
   type SubtitleCue,
 } from './subtitleEngine'
 import { sourceToEditedTime } from './timeline'
+import { applyTransitionEasing } from './transitionEngine'
 
 export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)
@@ -205,8 +209,24 @@ function buildMixedProjectAudioBuffer(
     const fade = Math.min(fadeSamples, Math.floor(len / 4))
     const vol = Math.max(0, Math.min(1.5, seg.volume))
 
+    const hasRamp = Boolean(seg.rampPoints && seg.rampPoints.length >= 2)
     for (let i = 0; i < len; i++) {
-      const srcTime = seg.start + i / sampleRate
+      let srcTime: number
+      if (!hasRamp && !seg.reverse && Math.abs(seg.speedRate - 1) < 0.005) {
+        srcTime = seg.start + i / sampleRate
+      } else {
+        const mapped = mapSegmentEditedOffsetToSource(
+          i / sampleRate,
+          seg.start,
+          seg.end,
+          seg.clipSourceStart,
+          seg.clipSourceDuration,
+          seg.speedRate,
+          seg.reverse,
+          seg.rampPoints
+        )
+        srcTime = mapped.sourceTime
+      }
       const srcIdx = Math.min(srcBuf.length - 1, Math.max(0, Math.floor(srcTime * srcRate)))
 
       let env = vol
@@ -419,7 +439,13 @@ export async function exportEditedMp4(params: {
   const frameDuration = 1 / fps
   const videoEnd = segments[segments.length - 1].editedEnd
   const videoClipsById = new Map(videoClips.map((c) => [c.id, c]))
+  const clipOrderIndex = new Map(videoClips.map((c, idx) => [c.id, idx]))
   const clipRanges = getVideoClipRanges(videoClips, segments)
+
+  const transOutCanvas = document.createElement('canvas')
+  transOutCanvas.width = width
+  transOutCanvas.height = height
+  const transOutCtx = transOutCanvas.getContext('2d')
 
   for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
     const editedTime = frameIdx * frameDuration
@@ -428,11 +454,53 @@ export async function exportEditedMp4(params: {
       const pos = editedToProjectPosition(editedTime, segments)
       const vid = pos.assetId ? videoEls.get(pos.assetId) : undefined
       if (vid && pos.segment && pos.assetId) {
-        await seekVideo(vid, pos.sourceTime)
         const groups = captionGroupsByAsset.get(pos.assetId) ?? []
         const activeClip = pos.clipId ? videoClipsById.get(pos.clipId) ?? null : null
-        const clipStart = pos.clipId ? clipRanges.get(pos.clipId)?.editedStart ?? 0 : 0
+        const activeRange = pos.clipId ? clipRanges.get(pos.clipId) : undefined
+        const clipStart = activeRange?.editedStart ?? 0
         const clipLocalTime = Math.max(0, editedTime - clipStart)
+
+        let transitionBlend: TransitionBlendInput | null = null
+        if (
+          activeClip?.transitionIn &&
+          activeClip.transitionIn.id !== 'none' &&
+          transOutCtx
+        ) {
+          const idx = clipOrderIndex.get(activeClip.id) ?? 0
+          const prevClip = idx > 0 ? videoClips[idx - 1] : null
+          const maxTransDur = Math.min(
+            activeClip.transitionIn.duration,
+            (activeRange?.duration ?? 1) * 0.8
+          )
+          if (prevClip && clipLocalTime < maxTransDur && maxTransDur > 0.05) {
+            const prevRange = clipRanges.get(prevClip.id)
+            const prevEndEdited = Math.max(0, (prevRange?.editedEnd ?? clipStart) - 0.02)
+            const prevPos = editedToProjectPosition(prevEndEdited, segments)
+            const prevVid = prevPos.assetId ? videoEls.get(prevPos.assetId) : undefined
+            if (prevVid && prevPos.segment) {
+              await seekVideo(prevVid, prevPos.sourceTime)
+              renderVideoLayerToCanvas(
+                transOutCtx,
+                prevVid,
+                prevPos.segment,
+                framing,
+                prevEndEdited,
+                prevClip,
+                Math.max(0, prevEndEdited - (prevRange?.editedStart ?? 0)),
+                lutsById,
+                'graded'
+              )
+              const rawP = Math.max(0, Math.min(1, clipLocalTime / maxTransDur))
+              transitionBlend = {
+                fromFrame: transOutCanvas,
+                transitionId: activeClip.transitionIn.id,
+                progress: applyTransitionEasing(rawP, activeClip.transitionIn.easing),
+              }
+            }
+          }
+        }
+
+        await seekVideo(vid, pos.sourceTime)
         renderCompositeFrame(
           ctx,
           vid,
@@ -448,7 +516,8 @@ export async function exportEditedMp4(params: {
           clipLocalTime,
           false,
           lutsById,
-          'graded'
+          'graded',
+          transitionBlend
         )
       }
     } else {

@@ -32,6 +32,7 @@ import { resolveEffectiveCaptionStyle } from '../engine/captionRenderer'
 import { getBlendModeMeta } from '../engine/blendModes'
 import { getAllFontOptions } from '../engine/fontManager'
 import { BlendModePicker } from './BlendModePicker'
+import { ClipSpeedTransitionsPanel } from './ClipSpeedTransitionsPanel'
 import { ColorMaskPanel } from './ColorMaskPanel'
 import { FontPickerDropdown } from './FontPickerDropdown'
 import { TransformPanel } from './TransformPanel'
@@ -55,6 +56,7 @@ import type {
   CanvasInteractionMode,
   CaptionSettings,
   ClipColorGrade,
+  ClipTransition,
   CustomFontEntry,
   ExportProgress,
   FramingSettings,
@@ -76,6 +78,7 @@ interface StyleSidebarProps {
   exportProgress: ExportProgress
   selectedVideoClip: VideoClip | null
   activeVideoClip: VideoClip | null
+  activeVideoClipIndex: number
   activeVideoAsset: MediaAsset | null
   activeClipEditedStart: number
   activeClipDuration: number
@@ -83,6 +86,7 @@ interface StyleSidebarProps {
   canvasMode: CanvasInteractionMode
   availableLuts: LutAsset[]
   colorCompareMode: 'graded' | 'original' | 'split'
+  focusTabSignal?: { tab: 'captions' | 'transform' | 'color' | 'cuts' | 'export'; nonce: number } | null
   selectedAudioClip: AudioClip | null
   selectedTextOverlay: TextOverlayClip | null
   selectedCaptionGroupId: string | null
@@ -94,7 +98,10 @@ interface StyleSidebarProps {
   onCanvasModeChange: (mode: CanvasInteractionMode) => void
   onColorCompareModeChange: (mode: 'graded' | 'original' | 'split') => void
   onApplyGradeToAllClips: (grade: ClipColorGrade) => void
+  onApplyTransitionToAllCuts: (transition: ClipTransition | undefined) => void
   onUploadLutFile: (file: File) => void
+  onSaveProject: () => void
+  onLoadProjectFile: (file: File) => void
   onSeekEdited: (editedTime: number) => void
   onPushHistory: () => void
   onUpdateVideoClip: (clipId: string, patch: Partial<VideoClip>) => void
@@ -202,6 +209,7 @@ export function StyleSidebar({
   exportProgress,
   selectedVideoClip,
   activeVideoClip,
+  activeVideoClipIndex,
   activeVideoAsset,
   activeClipEditedStart,
   activeClipDuration,
@@ -209,6 +217,7 @@ export function StyleSidebar({
   canvasMode,
   availableLuts,
   colorCompareMode,
+  focusTabSignal,
   selectedAudioClip,
   selectedTextOverlay,
   selectedCaptionGroupId,
@@ -220,7 +229,10 @@ export function StyleSidebar({
   onCanvasModeChange,
   onColorCompareModeChange,
   onApplyGradeToAllClips,
+  onApplyTransitionToAllCuts,
   onUploadLutFile,
+  onSaveProject,
+  onLoadProjectFile,
   onSeekEdited,
   onPushHistory,
   onUpdateVideoClip,
@@ -240,7 +252,19 @@ export function StyleSidebar({
   onExportFcpxml,
   onExportTxt,
 }: StyleSidebarProps) {
-  const [tab, setTab] = useState<'captions' | 'transform' | 'color' | 'cuts' | 'export'>('captions')
+  const [userTab, setUserTab] = useState<{
+    tab: 'captions' | 'transform' | 'color' | 'cuts' | 'export'
+    nonce: number
+  }>({ tab: 'captions', nonce: 0 })
+
+  const tab =
+    focusTabSignal && focusTabSignal.nonce > userTab.nonce
+      ? focusTabSignal.tab
+      : userTab.tab
+
+  const setTab = (
+    next: 'captions' | 'transform' | 'color' | 'cuts' | 'export'
+  ) => setUserTab({ tab: next, nonce: Date.now() })
   const [animTab, setAnimTab] = useState<'word' | 'in' | 'out' | 'loop'>('word')
   const [presetNameDraft, setPresetNameDraft] = useState('')
   const [showSavePreset, setShowSavePreset] = useState(false)
@@ -2295,6 +2319,16 @@ export function StyleSidebar({
               </div>
             )}
 
+            {/* Clip Speed, Speed Ramp & Transitions */}
+            <ClipSpeedTransitionsPanel
+              activeVideoClip={activeVideoClip}
+              clipIndex={activeVideoClipIndex}
+              videoClipCount={videoClipCount}
+              onUpdateVideoClip={onUpdateVideoClip}
+              onApplyTransitionToAllCuts={onApplyTransitionToAllCuts}
+              onPushHistory={onPushHistory}
+            />
+
             <div className="space-y-3.5 pt-2 border-t border-[#222229]">
               <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#C6FF34]">
                 Silence Detector
@@ -2535,6 +2569,37 @@ export function StyleSidebar({
                 </span>
                 <Download className="w-3.5 h-3.5 text-zinc-400" />
               </button>
+            </div>
+
+            <div className="pt-3 border-t border-[#222229] space-y-2">
+              <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#C6FF34]">
+                Project File (.scribecut)
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={videoClipCount === 0}
+                  onClick={onSaveProject}
+                  className="py-2 px-2.5 bg-black hover:border-[#C6FF34] disabled:opacity-40 text-white font-mono-tech text-[10px] font-bold uppercase inline-flex items-center justify-center gap-1.5 border border-[#222229] transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#C6FF34]" />
+                  Save Project
+                </button>
+                <label className="py-2 px-2.5 bg-black hover:border-[#7F3AED] text-white font-mono-tech text-[10px] font-bold uppercase inline-flex items-center justify-center gap-1.5 border border-[#222229] transition-colors cursor-pointer">
+                  <Upload className="w-3.5 h-3.5 text-[#7F3AED]" />
+                  Load Project
+                  <input
+                    type="file"
+                    accept=".scribecut,.json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      if (f) onLoadProjectFile(f)
+                      e.target.value = ''
+                    }}
+                  />
+                </label>
+              </div>
             </div>
           </div>
         )}

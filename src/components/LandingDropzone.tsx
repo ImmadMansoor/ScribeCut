@@ -1,17 +1,24 @@
-import { ArrowUpRight, Layers, Scissors, Upload } from 'lucide-react'
+import { ArrowUpRight, FolderOpen, History, Layers, Scissors, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { LightningBolt } from './EditorialDecor'
 
 interface LandingDropzoneProps {
   onSelectFiles: (files: File[]) => void
   onNewTimeline: () => void
+  onLoadProjectFile?: (file: File) => void
+  autosaveDraftName?: string | null
+  onResumeAutosave?: () => void
 }
 
 export function LandingDropzone({
   onSelectFiles,
   onNewTimeline,
+  onLoadProjectFile,
+  autosaveDraftName,
+  onResumeAutosave,
 }: LandingDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null)
+  const projectInputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
 
   const handleFiles = (files: FileList | null) => {
@@ -91,6 +98,41 @@ export function LandingDropzone({
                 <Layers className="w-4 h-4 stroke-[2.2]" />
                 + New Timeline
               </button>
+
+              {onLoadProjectFile && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => projectInputRef.current?.click()}
+                    className="px-5 py-3.5 bg-black/80 hover:border-[#C6FF34] border border-white/25 text-white font-display font-bold text-sm uppercase tracking-wider inline-flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <FolderOpen className="w-4 h-4 text-[#C6FF34]" />
+                    Open .scribecut
+                  </button>
+                  <input
+                    ref={projectInputRef}
+                    type="file"
+                    accept=".scribecut,.json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      if (f) onLoadProjectFile(f)
+                      e.target.value = ''
+                    }}
+                  />
+                </>
+              )}
+
+              {autosaveDraftName && onResumeAutosave && (
+                <button
+                  type="button"
+                  onClick={onResumeAutosave}
+                  className="px-4 py-3.5 bg-black/80 hover:border-[#C6FF34] border border-[#C6FF34]/50 text-[#C6FF34] font-mono-tech text-xs font-bold uppercase tracking-wider inline-flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <History className="w-4 h-4" />
+                  Resume Draft: {autosaveDraftName}
+                </button>
+              )}
             </div>
           </div>
 
