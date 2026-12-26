@@ -72,6 +72,11 @@ Open `http://localhost:5173` in Chrome, Edge, or Brave, drop in any `.mp4`, `.mo
 
 ---
 
+## Contributors
+
+- [Muhammad Immad Mansoor (@ImmadMansoor)](https://github.com/ImmadMansoor)
+- [Mtayyab666 (@Mtayyab666)](https://github.com/Mtayyab666)
+
 ## Contributing
 
 Contributions, bug reports, caption presets, LUTs, and feature PRs are very welcome! Feel free to open an issue or submit a pull request.
