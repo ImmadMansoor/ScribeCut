@@ -13,6 +13,7 @@ import {
   Film,
   Italic,
   Loader2,
+  Move,
   Music,
   RotateCcw,
   Sliders,
@@ -31,6 +32,7 @@ import { getBlendModeMeta } from '../engine/blendModes'
 import { getAllFontOptions } from '../engine/fontManager'
 import { BlendModePicker } from './BlendModePicker'
 import { FontPickerDropdown } from './FontPickerDropdown'
+import { TransformPanel } from './TransformPanel'
 import {
   createDefaultTextMotion,
   IN_ANIMATION_PRESETS,
@@ -48,10 +50,12 @@ import {
 import { formatTime } from '../engine/timeline'
 import type {
   AudioClip,
+  CanvasInteractionMode,
   CaptionSettings,
   CustomFontEntry,
   ExportProgress,
   FramingSettings,
+  MediaAsset,
   SavedCaptionPreset,
   SilenceSettings,
   TextAlignMode,
@@ -67,6 +71,12 @@ interface StyleSidebarProps {
   silence: SilenceSettings
   exportProgress: ExportProgress
   selectedVideoClip: VideoClip | null
+  activeVideoClip: VideoClip | null
+  activeVideoAsset: MediaAsset | null
+  activeClipEditedStart: number
+  activeClipDuration: number
+  currentEditedTime: number
+  canvasMode: CanvasInteractionMode
   selectedAudioClip: AudioClip | null
   selectedTextOverlay: TextOverlayClip | null
   selectedCaptionGroupId: string | null
@@ -75,6 +85,9 @@ interface StyleSidebarProps {
   totalDuration: number
   videoClipCount: number
   audioClipCount: number
+  onCanvasModeChange: (mode: CanvasInteractionMode) => void
+  onSeekEdited: (editedTime: number) => void
+  onPushHistory: () => void
   onUpdateVideoClip: (clipId: string, patch: Partial<VideoClip>) => void
   onUpdateAudioClip: (clipId: string, patch: Partial<AudioClip>) => void
   onUpdateTextOverlay: (clipId: string, patch: Partial<TextOverlayClip>) => void
@@ -179,6 +192,12 @@ export function StyleSidebar({
   silence,
   exportProgress,
   selectedVideoClip,
+  activeVideoClip,
+  activeVideoAsset,
+  activeClipEditedStart,
+  activeClipDuration,
+  currentEditedTime,
+  canvasMode,
   selectedAudioClip,
   selectedTextOverlay,
   selectedCaptionGroupId,
@@ -187,6 +206,9 @@ export function StyleSidebar({
   totalDuration,
   videoClipCount,
   audioClipCount,
+  onCanvasModeChange,
+  onSeekEdited,
+  onPushHistory,
   onUpdateVideoClip,
   onUpdateAudioClip,
   onUpdateTextOverlay,
@@ -204,7 +226,7 @@ export function StyleSidebar({
   onExportFcpxml,
   onExportTxt,
 }: StyleSidebarProps) {
-  const [tab, setTab] = useState<'captions' | 'cuts' | 'export'>('captions')
+  const [tab, setTab] = useState<'captions' | 'transform' | 'cuts' | 'export'>('captions')
   const [animTab, setAnimTab] = useState<'word' | 'in' | 'out' | 'loop'>('word')
   const [presetNameDraft, setPresetNameDraft] = useState('')
   const [showSavePreset, setShowSavePreset] = useState(false)
@@ -372,28 +394,29 @@ export function StyleSidebar({
           </span>
         </div>
 
-        <div className="grid grid-cols-3">
+        <div className="grid grid-cols-4">
           {[
             {
               id: 'captions' as const,
-              label: editingTextOverlay ? 'Text' : 'Captions',
+              label: editingTextOverlay ? 'Text' : 'Style',
               icon: editingTextOverlay ? Type : Sparkles,
             },
-            { id: 'cuts' as const, label: 'Clip & Cuts', icon: Sliders },
+            { id: 'transform' as const, label: 'Motion', icon: Move },
+            { id: 'cuts' as const, label: 'Cuts', icon: Sliders },
             { id: 'export' as const, label: 'Export', icon: Download },
           ].map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`py-2 px-2 font-mono-tech text-[11px] font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
+              className={`py-2 px-1.5 font-mono-tech text-[10px] font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1 border-b-2 transition-colors cursor-pointer ${
                 tab === item.id
                   ? 'border-[#C6FF34] text-[#C6FF34] bg-[#0D0D12]'
                   : 'border-transparent text-zinc-400 hover:text-white'
               }`}
             >
-              <item.icon className="w-3.5 h-3.5" />
-              {item.label}
+              <item.icon className="w-3 h-3 shrink-0" />
+              <span className="truncate">{item.label}</span>
             </button>
           ))}
         </div>
@@ -2107,6 +2130,23 @@ export function StyleSidebar({
               )}
             </div>
           </>
+        )}
+
+        {tab === 'transform' && (
+          <TransformPanel
+            activeVideoClip={activeVideoClip}
+            activeVideoAsset={activeVideoAsset}
+            activeClipEditedStart={activeClipEditedStart}
+            activeClipDuration={activeClipDuration}
+            selectedTextOverlay={selectedTextOverlay}
+            currentEditedTime={currentEditedTime}
+            canvasMode={canvasMode}
+            onCanvasModeChange={onCanvasModeChange}
+            onUpdateVideoClip={onUpdateVideoClip}
+            onUpdateTextOverlay={onUpdateTextOverlay}
+            onSeekEdited={onSeekEdited}
+            onPushHistory={onPushHistory}
+          />
         )}
 
         {tab === 'cuts' && (

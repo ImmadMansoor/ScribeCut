@@ -51,6 +51,71 @@ export interface MediaAsset {
   tokens: TranscriptToken[]
 }
 
+export type KeyframeEasingId =
+  | 'linear'
+  | 'ease-in'
+  | 'ease-out'
+  | 'ease-in-out'
+  | 'smooth'
+  | 'overshoot'
+  | 'hold'
+  | 'cubic-bezier'
+
+export type CubicBezierControlPoints = [number, number, number, number]
+
+export type KeyframeProperty =
+  | 'positionX'
+  | 'positionY'
+  | 'scaleX'
+  | 'scaleY'
+  | 'rotation'
+  | 'opacity'
+
+export interface Keyframe {
+  id: string
+  /** Time relative to the clip's start on the edited timeline (seconds, >= 0) */
+  time: number
+  property: KeyframeProperty
+  value: number
+  easing: KeyframeEasingId
+  bezier?: CubicBezierControlPoints
+}
+
+export type CropAspectPreset =
+  | 'free'
+  | '16:9'
+  | '9:16'
+  | '1:1'
+  | '4:5'
+  | '4:3'
+  | '21:9'
+
+export interface ClipCrop {
+  /** Normalized inset fractions 0..0.92 from each edge of the source video frame */
+  left: number
+  top: number
+  right: number
+  bottom: number
+  aspectLock: CropAspectPreset
+}
+
+export type VideoFitMode = 'cover' | 'contain' | 'fill'
+
+export interface ClipTransform {
+  positionX: number // -100..100 (% of canvas width, 0 = centered)
+  positionY: number // -100..100 (% of canvas height, 0 = centered)
+  scaleX: number // 10..400 (%, 100 = normal)
+  scaleY: number // 10..400 (%, 100 = normal)
+  uniformScale: boolean
+  rotation: number // -360..360 deg
+  opacity: number // 0..100 %
+  flipH: boolean
+  flipV: boolean
+  fitMode: VideoFitMode
+}
+
+export type CanvasInteractionMode = 'select' | 'transform' | 'crop'
+
 export interface VideoClip {
   id: string
   assetId: string
@@ -59,6 +124,9 @@ export interface VideoClip {
   sourceEnd: number // trim end inside source asset (seconds)
   volume: number // 0..1.5
   muted: boolean
+  transform?: ClipTransform
+  crop?: ClipCrop
+  keyframes?: Keyframe[]
 }
 
 export interface AudioClip {
@@ -312,6 +380,7 @@ export interface TextOverlayClip {
   timelineStart: number // seconds on edited timeline
   timelineEnd: number // seconds on edited timeline
   style: TextStyleCore
+  keyframes?: Keyframe[]
 }
 
 export interface SavedCaptionPreset {

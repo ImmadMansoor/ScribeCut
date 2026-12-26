@@ -16,6 +16,7 @@ import type {
   ProjectSegment,
   TextOverlayClip,
   TranscriptToken,
+  VideoClip,
 } from '../types/editor'
 import {
   buildCaptionGroups,
@@ -23,7 +24,11 @@ import {
   renderCompositeFrame,
   type CaptionGroup,
 } from './captionRenderer'
-import { editedToProjectPosition, getProjectDuration } from './multiTrack'
+import {
+  editedToProjectPosition,
+  getProjectDuration,
+  getVideoClipRanges,
+} from './multiTrack'
 import {
   formatCuesAsSrt,
   formatCuesAsVtt,
@@ -306,6 +311,7 @@ async function loadVideoElement(url: string): Promise<HTMLVideoElement> {
  */
 export async function exportEditedMp4(params: {
   assetsById: Record<string, MediaAsset>
+  videoClips?: VideoClip[]
   segments: ProjectSegment[]
   audioClips: AudioClip[]
   textOverlays?: TextOverlayClip[]
@@ -317,6 +323,7 @@ export async function exportEditedMp4(params: {
 }): Promise<void> {
   const {
     assetsById,
+    videoClips = [],
     segments,
     audioClips,
     textOverlays = [],
@@ -408,6 +415,8 @@ export async function exportEditedMp4(params: {
   const totalFrames = Math.max(1, Math.ceil(totalEditedDuration * fps))
   const frameDuration = 1 / fps
   const videoEnd = segments[segments.length - 1].editedEnd
+  const videoClipsById = new Map(videoClips.map((c) => [c.id, c]))
+  const clipRanges = getVideoClipRanges(videoClips, segments)
 
   for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
     const editedTime = frameIdx * frameDuration
@@ -418,6 +427,9 @@ export async function exportEditedMp4(params: {
       if (vid && pos.segment && pos.assetId) {
         await seekVideo(vid, pos.sourceTime)
         const groups = captionGroupsByAsset.get(pos.assetId) ?? []
+        const activeClip = pos.clipId ? videoClipsById.get(pos.clipId) ?? null : null
+        const clipStart = pos.clipId ? clipRanges.get(pos.clipId)?.editedStart ?? 0 : 0
+        const clipLocalTime = Math.max(0, editedTime - clipStart)
         renderCompositeFrame(
           ctx,
           vid,
@@ -427,7 +439,11 @@ export async function exportEditedMp4(params: {
           captions,
           framing,
           editedTime,
-          textOverlays
+          textOverlays,
+          undefined,
+          activeClip,
+          clipLocalTime,
+          false
         )
       }
     } else {

@@ -25,6 +25,10 @@ import {
   type TimelineMarkerHighlight,
 } from '../engine/multiTrack'
 import { formatTime } from '../engine/timeline'
+import {
+  groupKeyframesByTime,
+  KEYFRAME_PROPERTY_LABELS,
+} from '../engine/transformEngine'
 import type {
   AudioClip,
   MediaAsset,
@@ -55,6 +59,12 @@ interface MultiTrackTimelineProps {
   onTrimAudioClip: (clipId: string, edge: 'start' | 'end', deltaSec: number) => void
   onMoveTextOverlay: (clipId: string, newStart: number, newEnd: number) => void
   onTrimTextOverlay: (clipId: string, edge: 'start' | 'end', deltaSec: number) => void
+  onMoveClipKeyframe?: (
+    kind: 'video' | 'text',
+    clipId: string,
+    oldLocalTime: number,
+    newLocalTime: number
+  ) => void
   onCutHighlightToken: (assetId: string, tokenId: string) => void
   onIgnoreHighlightToken: (assetId: string, tokenId: string) => void
   onPreviewHighlightToken: (highlight: TimelineMarkerHighlight) => void
@@ -95,6 +105,7 @@ export function MultiTrackTimeline({
   onTrimAudioClip,
   onMoveTextOverlay,
   onTrimTextOverlay,
+  onMoveClipKeyframe,
   onCutHighlightToken,
   onIgnoreHighlightToken,
   onPreviewHighlightToken,
@@ -304,6 +315,42 @@ export function MultiTrackTimeline({
       if (Math.abs(dx) < 2) return
       lastX = ev.clientX
       onTrimTextOverlay(clipId, edge, dx / pxPerSec)
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  const startKeyframeDiamondDrag = (
+    e: React.PointerEvent,
+    kind: 'video' | 'text',
+    clipId: string,
+    clipEditedStart: number,
+    clipDuration: number,
+    kfLocalTime: number
+  ) => {
+    e.stopPropagation()
+    e.preventDefault()
+    onSelectItem({ kind, id: clipId })
+    onSeekEdited(clipEditedStart + kfLocalTime)
+
+    const startX = e.clientX
+    let currentLocalTime = kfLocalTime
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX
+      const nextLocal = Math.max(
+        0,
+        Math.min(clipDuration, Math.round((kfLocalTime + dx / pxPerSec) * 100) / 100)
+      )
+      if (Math.abs(nextLocal - currentLocalTime) >= 0.01) {
+        onMoveClipKeyframe?.(kind, clipId, currentLocalTime, nextLocal)
+        currentLocalTime = nextLocal
+        onSeekEdited(clipEditedStart + nextLocal)
+      }
     }
     const onUp = () => {
       window.removeEventListener('pointermove', onMove)
@@ -581,6 +628,41 @@ export function MultiTrackTimeline({
                         {clip.text || 'Text'}
                       </span>
 
+                      {/* Keyframe Diamond Markers on Track T1 */}
+                      {groupKeyframesByTime(clip.keyframes).map((kfGroup) => {
+                        const kfLeft = Math.max(
+                          4,
+                          Math.min(widthPx - 6, kfGroup.time * pxPerSec)
+                        )
+                        const isAtHead =
+                          Math.abs(
+                            clip.timelineStart + kfGroup.time - currentEditedTime
+                          ) <= 0.06
+                        return (
+                          <button
+                            key={kfGroup.time}
+                            type="button"
+                            onPointerDown={(e) =>
+                              startKeyframeDiamondDrag(
+                                e,
+                                'text',
+                                clip.id,
+                                clip.timelineStart,
+                                dur,
+                                kfGroup.time
+                              )
+                            }
+                            style={{ left: `${kfLeft}px` }}
+                            title={`Keyframe @ ${formatTime(kfGroup.time)} (${kfGroup.properties
+                              .map((p) => KEYFRAME_PROPERTY_LABELS[p])
+                              .join(', ')}) — drag to move`}
+                            className={`absolute bottom-1 -translate-x-1/2 w-2 h-2 rotate-45 border border-black z-30 cursor-ew-resize transition-transform hover:scale-125 ${
+                              isAtHead ? 'bg-[#C6FF34]' : 'bg-amber-300'
+                            }`}
+                          />
+                        )
+                      })}
+
                       <div
                         onPointerDown={(e) => startTextTrimDrag(e, clip.id, 'start')}
                         title="Drag to trim text start"
@@ -674,6 +756,43 @@ export function MultiTrackTimeline({
                           {range.duration.toFixed(1)}s
                         </span>
                       </div>
+
+                      {/* Keyframe Diamond Markers on Track V1 */}
+                      {groupKeyframesByTime(clip.keyframes).map((kfGroup) => {
+                        const kfLeft = Math.max(
+                          6,
+                          Math.min(widthPx - 6, kfGroup.time * pxPerSec)
+                        )
+                        const isAtHead =
+                          Math.abs(
+                            range.editedStart + kfGroup.time - currentEditedTime
+                          ) <= 0.06
+                        return (
+                          <button
+                            key={kfGroup.time}
+                            type="button"
+                            onPointerDown={(e) =>
+                              startKeyframeDiamondDrag(
+                                e,
+                                'video',
+                                clip.id,
+                                range.editedStart,
+                                range.duration,
+                                kfGroup.time
+                              )
+                            }
+                            style={{ left: `${kfLeft}px` }}
+                            title={`Keyframe @ ${formatTime(kfGroup.time)} • ${kfGroup.properties
+                              .map((p) => KEYFRAME_PROPERTY_LABELS[p])
+                              .join(', ')} (${kfGroup.easing}) — drag to retime`}
+                            className={`absolute bottom-1.5 -translate-x-1/2 w-2.5 h-2.5 rotate-45 border border-black z-30 cursor-ew-resize transition-transform hover:scale-125 shadow ${
+                              isAtHead
+                                ? 'bg-[#C6FF34] ring-1 ring-white'
+                                : 'bg-[#A78BFA] hover:bg-[#C6FF34]'
+                            }`}
+                          />
+                        )
+                      })}
 
                       {/* Left & Right Trim Handles */}
                       <div

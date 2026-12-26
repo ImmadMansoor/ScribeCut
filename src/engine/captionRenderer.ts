@@ -9,6 +9,7 @@ import type {
   TextOverlayClip,
   TextStyleCore,
   TranscriptToken,
+  VideoClip,
 } from '../types/editor'
 import { toCanvasCompositeOperation } from './blendModes'
 import {
@@ -17,6 +18,12 @@ import {
 } from './motionEngine'
 import { drawSpeechBubble } from './speechBubbles'
 import { VISUAL_CAPTION_PRESETS } from './textPresets'
+import {
+  computeVideoDrawGeometry,
+  createDefaultTransform,
+  resolveClipTransformAtTime,
+  resolveTextOverlayTransformAtTime,
+} from './transformEngine'
 
 export interface CaptionPresetMeta {
   id: CaptionSettings['preset']
@@ -444,8 +451,9 @@ function renderWithLayerBlend(
 }
 
 /**
- * Renders one video frame + crop + auto punch-in zoom + styled auto-captions +
- * standalone Text Overlay clips onto any 2D Canvas (100% WYSIWYG between live preview & MP4 export).
+ * Renders one video frame + per-clip crop/transform/keyframes + auto punch-in zoom +
+ * styled auto-captions + standalone Text Overlay clips onto any 2D Canvas
+ * (100% WYSIWYG between live preview & MP4 export).
  */
 export function renderCompositeFrame(
   ctx: CanvasRenderingContext2D,
@@ -457,7 +465,10 @@ export function renderCompositeFrame(
   framing: FramingSettings,
   editedTime = 0,
   textOverlays: TextOverlayClip[] = [],
-  hoverPreviewElapsedSec?: number
+  hoverPreviewElapsedSec?: number,
+  activeVideoClip?: VideoClip | null,
+  clipLocalTime = 0,
+  cropPreviewMode = false
 ): void {
   const cw = ctx.canvas.width
   const ch = ctx.canvas.height
@@ -469,38 +480,73 @@ export function renderCompositeFrame(
   const vw = video.videoWidth || 1280
   const vh = video.videoHeight || 720
 
-  // Compute cover-fit crop rectangle for target aspect ratio
-  const videoRatio = vw / vh
-  const canvasRatio = cw / ch
-
-  let cropW = vw
-  let cropH = vh
-  if (videoRatio > canvasRatio) {
-    cropW = vh * canvasRatio
-  } else {
-    cropH = vw / canvasRatio
+  if (cropPreviewMode) {
+    // In interactive Crop Mode, show the full uncropped source frame contain-fitted
+    // so the user can see and drag all 4 edges freely.
+    const containTransform = createDefaultTransform({ fitMode: 'contain' })
+    const uncroppedGeom = computeVideoDrawGeometry(
+      vw,
+      vh,
+      cw,
+      ch,
+      { ...framing, autoPunchZoom: false, panX: 0 },
+      null,
+      containTransform,
+      null
+    )
+    ctx.save()
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(
+      video,
+      uncroppedGeom.sx,
+      uncroppedGeom.sy,
+      uncroppedGeom.sw,
+      uncroppedGeom.sh,
+      uncroppedGeom.centerX - uncroppedGeom.dw / 2,
+      uncroppedGeom.centerY - uncroppedGeom.dh / 2,
+      uncroppedGeom.dw,
+      uncroppedGeom.dh
+    )
+    ctx.restore()
+    return
   }
 
-  // Pan X (-50..50 maps across available horizontal slack)
-  const maxShiftX = Math.max(0, vw - cropW)
-  const panFraction = (framing.panX + 50) / 100
-  const sxBase = maxShiftX * panFraction
-  const syBase = Math.max(0, (vh - cropH) / 2)
-
-  // Alternating auto punch-in zoom on odd jump-cut segments
-  const shouldZoom =
-    framing.autoPunchZoom && activeSegment !== null && activeSegment.cutIndex % 2 === 1
-  const zoom = shouldZoom ? framing.zoomAmount : 1
-
-  const zoomedW = cropW / zoom
-  const zoomedH = cropH / zoom
-  const sx = sxBase + (cropW - zoomedW) / 2
-  const sy = syBase + (cropH - zoomedH) / 2
+  const resolvedTransform = resolveClipTransformAtTime(activeVideoClip, clipLocalTime)
+  const geom = computeVideoDrawGeometry(
+    vw,
+    vh,
+    cw,
+    ch,
+    framing,
+    activeSegment,
+    resolvedTransform,
+    activeVideoClip?.crop
+  )
 
   ctx.save()
+  ctx.globalAlpha = geom.opacity
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(video, sx, sy, zoomedW, zoomedH, 0, 0, cw, ch)
+  ctx.translate(geom.centerX, geom.centerY)
+  if (Math.abs(geom.rotationDeg) > 0.01) {
+    ctx.rotate((geom.rotationDeg * Math.PI) / 180)
+  }
+  ctx.scale(
+    geom.scaleX * (geom.flipH ? -1 : 1),
+    geom.scaleY * (geom.flipV ? -1 : 1)
+  )
+  ctx.drawImage(
+    video,
+    geom.sx,
+    geom.sy,
+    geom.sw,
+    geom.sh,
+    -geom.dw / 2,
+    -geom.dh / 2,
+    geom.dw,
+    geom.dh
+  )
   ctx.restore()
 
   // 1. Render Auto-Captions if enabled
@@ -1008,26 +1054,31 @@ function drawTextOverlayClip(
         })()
       : transformedLines
 
+  const kfTransform = resolveTextOverlayTransformAtTime(overlay, elapsed)
+
   ctx.save()
   ctx.globalAlpha = Math.max(
     0,
-    Math.min(1, (style.opacity / 100) * motion.opacity * combinedMotion.opacity)
+    Math.min(1, (kfTransform.opacity / 100) * motion.opacity * combinedMotion.opacity)
   )
   ctx.textBaseline = 'middle'
   ctx.textAlign = 'center'
   ctx.font = `${fontStyle} ${fontWeight} ${basePx}px ${style.fontFamily}`
 
-  const anchorX = (style.positionX / 100) * cw
-  const anchorY = (style.positionY / 100) * ch
+  const anchorX = (kfTransform.positionX / 100) * cw
+  const anchorY = (kfTransform.positionY / 100) * ch
   ctx.translate(
     anchorX + motion.offsetX + combinedMotion.offsetX,
     anchorY + motion.offsetY + combinedMotion.offsetY
   )
-  const totalRot = style.rotation + combinedMotion.rotationDeg
+  const totalRot = kfTransform.rotation + combinedMotion.rotationDeg
   if (Math.abs(totalRot) > 0.05) {
     ctx.rotate((totalRot * Math.PI) / 180)
   }
-  ctx.scale(motion.scale * combinedMotion.scaleX, motion.scale * combinedMotion.scaleY)
+  ctx.scale(
+    motion.scale * combinedMotion.scaleX * (kfTransform.scaleX / 100),
+    motion.scale * combinedMotion.scaleY * (kfTransform.scaleY / 100)
+  )
   if (combinedMotion.blurPx > 0.25) {
     ctx.filter = `blur(${combinedMotion.blurPx.toFixed(1)}px)`
   }

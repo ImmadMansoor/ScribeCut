@@ -5,6 +5,7 @@ import type {
   TranscriptToken,
   VideoClip,
 } from '../types/editor'
+import { splitKeyframesAtTime } from './transformEngine'
 
 export const MIN_CLIP_DURATION = 0.15
 
@@ -287,15 +288,21 @@ export function splitVideoClipAtEditedTime(
     return null
   }
 
+  const clipEditedStart = clipSegs[0].editedStart
+  const splitLocalTime = Math.max(0, editedTime - clipEditedStart)
+  const splitKfs = splitKeyframesAtTime(clip.keyframes, splitLocalTime)
+
   const leftClip: VideoClip = {
     ...clip,
     sourceEnd: splitSource,
+    keyframes: splitKfs.left.length > 0 ? splitKfs.left : undefined,
   }
   const newRightClipId = `vclip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
   const rightClip: VideoClip = {
     ...clip,
     id: newRightClipId,
     sourceStart: splitSource,
+    keyframes: splitKfs.right.length > 0 ? splitKfs.right : undefined,
   }
 
   const nextClips = [...videoClips]

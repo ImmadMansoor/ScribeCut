@@ -1,7 +1,9 @@
 import {
+  Crop,
   Film,
   Maximize2,
   Minimize2,
+  MousePointer2,
   Move,
   Pause,
   Play,
@@ -20,21 +22,26 @@ import {
 import {
   editedToProjectPosition,
   getProjectDuration,
+  getVideoClipRanges,
 } from '../engine/multiTrack'
 import { formatTime } from '../engine/timeline'
 import type {
   AspectRatio,
   AudioClip,
+  CanvasInteractionMode,
   CaptionSettings,
   FramingSettings,
   MediaAsset,
   ProjectSegment,
   TextOverlayClip,
   TextStyleCore,
+  VideoClip,
 } from '../types/editor'
+import { CanvasTransformOverlay } from './CanvasTransformOverlay'
 
 interface VideoPreviewProps {
   assetsById: Record<string, MediaAsset>
+  videoClips: VideoClip[]
   segments: ProjectSegment[]
   audioClips: AudioClip[]
   textOverlays: TextOverlayClip[]
@@ -42,8 +49,11 @@ interface VideoPreviewProps {
   captions: CaptionSettings
   hoverPreviewStyle: TextStyleCore | null
   framing: FramingSettings
+  canvasMode: CanvasInteractionMode
   seekRequest: { editedTime: number; nonce: number } | null
   isPlaying: boolean
+  onCanvasModeChange: (mode: CanvasInteractionMode) => void
+  onUpdateVideoClip: (clipId: string, patch: Partial<VideoClip>) => void
   onPlayingChange: (playing: boolean) => void
   onTimeUpdate: (
     editedTime: number,
@@ -58,6 +68,7 @@ interface VideoPreviewProps {
 
 export function VideoPreview({
   assetsById,
+  videoClips,
   segments,
   audioClips,
   textOverlays,
@@ -65,8 +76,11 @@ export function VideoPreview({
   captions,
   hoverPreviewStyle,
   framing,
+  canvasMode,
   seekRequest,
   isPlaying,
+  onCanvasModeChange,
+  onUpdateVideoClip,
   onPlayingChange,
   onTimeUpdate,
   onAspectRatioChange,
@@ -103,12 +117,55 @@ export function VideoPreview({
   const [editedTime, setEditedTime] = useState(0)
   const [videoMeta, setVideoMeta] = useState({ width: 1280, height: 720 })
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [canvasRect, setCanvasRect] = useState({
+    left: 0,
+    top: 0,
+    width: 0,
+    height: 0,
+  })
   const [dragSnap, setDragSnap] = useState<{
     active: boolean
     snapX: boolean
     snapY: boolean
     label: string
   }>({ active: false, snapX: false, snapY: false, label: '' })
+
+  const videoClipsById = useMemo(
+    () => new Map(videoClips.map((c) => [c.id, c])),
+    [videoClips]
+  )
+
+  const videoClipRanges = useMemo(
+    () => getVideoClipRanges(videoClips, segments),
+    [videoClips, segments]
+  )
+
+  const activeDrawPosition = useMemo(
+    () => editedToProjectPosition(editedTime, segments),
+    [editedTime, segments]
+  )
+
+  const activeClipAtPlayhead = useMemo(
+    () =>
+      activeDrawPosition.clipId
+        ? videoClipsById.get(activeDrawPosition.clipId) ?? null
+        : null,
+    [activeDrawPosition.clipId, videoClipsById]
+  )
+
+  const activeClipLocalTime = useMemo(() => {
+    if (!activeDrawPosition.clipId) return 0
+    const start = videoClipRanges.get(activeDrawPosition.clipId)?.editedStart ?? 0
+    return Math.max(0, editedTime - start)
+  }, [activeDrawPosition.clipId, videoClipRanges, editedTime])
+
+  const activeAssetDims = useMemo(() => {
+    if (activeDrawPosition.assetId) {
+      const a = assetsById[activeDrawPosition.assetId]
+      if (a?.width && a?.height) return { width: a.width, height: a.height }
+    }
+    return videoMeta
+  }, [activeDrawPosition.assetId, assetsById, videoMeta])
 
   const totalDuration = useMemo(
     () => getProjectDuration(segments, audioClips),
@@ -245,6 +302,29 @@ export function VideoPreview({
     })
     playingAssetIdRef.current = null
   }, [])
+
+  // Track exact rendered canvas pixel box for Transform & Crop overlays
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const syncRect = () => {
+      setCanvasRect({
+        left: canvas.offsetLeft,
+        top: canvas.offsetTop,
+        width: canvas.clientWidth,
+        height: canvas.clientHeight,
+      })
+    }
+    syncRect()
+    const ro = new ResizeObserver(syncRect)
+    ro.observe(canvas)
+    if (canvas.parentElement) ro.observe(canvas.parentElement)
+    window.addEventListener('resize', syncRect)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', syncRect)
+    }
+  }, [previewDims.width, previewDims.height, segments.length, isFullscreen])
 
   // Sync fullscreen state
   useEffect(() => {
@@ -520,6 +600,13 @@ export function VideoPreview({
         const vid = videoPoolRef.current.get(drawPos.assetId)
         if (vid && vid.readyState >= 2) {
           const groups = captionGroupsByAsset.get(drawPos.assetId) ?? []
+          const activeClip = drawPos.clipId
+            ? videoClipsById.get(drawPos.clipId) ?? null
+            : null
+          const clipStart = drawPos.clipId
+            ? videoClipRanges.get(drawPos.clipId)?.editedStart ?? 0
+            : 0
+          const clipLocalTime = Math.max(0, currentEd - clipStart)
           const hoverElapsed =
             hoverPreviewStyle && hoverStartMsRef.current !== null && !isPlaying
               ? ((now - hoverStartMsRef.current) / 1000) % 1.6
@@ -534,7 +621,10 @@ export function VideoPreview({
             framing,
             currentEd,
             effectiveTextOverlays,
-            hoverElapsed
+            hoverElapsed,
+            activeClip,
+            clipLocalTime,
+            canvasMode === 'crop'
           )
         }
       }
@@ -566,6 +656,9 @@ export function VideoPreview({
     effectiveTextOverlays,
     hoverPreviewStyle,
     framing,
+    canvasMode,
+    videoClipsById,
+    videoClipRanges,
     pauseAllVideos,
     stopAllAudioTrackNodes,
   ])
@@ -669,21 +762,52 @@ export function VideoPreview({
           </h2>
         </div>
 
-        <div className="flex items-center border border-[#222229] bg-[#0A0A0D]">
-          {(['original', '9:16', '1:1', '16:9'] as AspectRatio[]).map((ratio) => (
-            <button
-              key={ratio}
-              type="button"
-              onClick={() => onAspectRatioChange(ratio)}
-              className={`px-2.5 py-1 font-mono-tech text-[10px] font-bold uppercase transition-colors cursor-pointer ${
-                framing.aspectRatio === ratio
-                  ? 'bg-[#C6FF34] text-black'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              {ratio === 'original' ? 'AUTO' : ratio}
-            </button>
-          ))}
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Interactive Canvas Mode Toggle: Select / Transform / Crop */}
+          <div className="flex items-center border border-[#222229] bg-[#0A0A0D]">
+            {(
+              [
+                { id: 'select' as const, label: 'Select', icon: MousePointer2 },
+                { id: 'transform' as const, label: 'Transform', icon: Move },
+                { id: 'crop' as const, label: 'Crop', icon: Crop },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                disabled={segments.length === 0 && m.id !== 'select'}
+                onClick={() => onCanvasModeChange(m.id)}
+                title={`${m.label} canvas mode`}
+                className={`px-2 py-1 font-mono-tech text-[10px] font-bold uppercase inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-35 ${
+                  canvasMode === m.id
+                    ? m.id === 'crop'
+                      ? 'bg-[#7F3AED] text-white'
+                      : 'bg-[#C6FF34] text-black'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <m.icon className="w-3 h-3" />
+                <span className="hidden xl:inline">{m.label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center border border-[#222229] bg-[#0A0A0D]">
+            {(['original', '9:16', '1:1', '16:9'] as AspectRatio[]).map((ratio) => (
+              <button
+                key={ratio}
+                type="button"
+                onClick={() => onAspectRatioChange(ratio)}
+                className={`px-2.5 py-1 font-mono-tech text-[10px] font-bold uppercase transition-colors cursor-pointer ${
+                  framing.aspectRatio === ratio
+                    ? 'bg-[#C6FF34] text-black'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {ratio === 'original' ? 'AUTO' : ratio}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -752,6 +876,24 @@ export function VideoPreview({
                 }}
               />
 
+              {/* Interactive Transform & Crop Gizmos */}
+              {canvasMode !== 'select' && activeClipAtPlayhead && (
+                <CanvasTransformOverlay
+                  mode={canvasMode}
+                  canvasRect={canvasRect}
+                  canvasWidth={previewDims.width}
+                  canvasHeight={previewDims.height}
+                  sourceWidth={activeAssetDims.width}
+                  sourceHeight={activeAssetDims.height}
+                  activeClip={activeClipAtPlayhead}
+                  activeSegment={activeDrawPosition.segment}
+                  clipLocalTime={activeClipLocalTime}
+                  framing={framing}
+                  onUpdateVideoClip={onUpdateVideoClip}
+                  onExitMode={() => onCanvasModeChange('select')}
+                />
+              )}
+
               {/* Subtle center alignment snap guides while dragging */}
               {dragSnap.active && (
                 <div className="pointer-events-none absolute inset-0">
@@ -769,7 +911,7 @@ export function VideoPreview({
               )}
             </div>
 
-            {!isPlaying && !dragSnap.active && (
+            {!isPlaying && !dragSnap.active && canvasMode === 'select' && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                 <div className="w-14 h-14 bg-[#C6FF34] text-black flex items-center justify-center border-2 border-black shadow-xl">
                   <Play className="w-6 h-6 ml-0.5 fill-black" />

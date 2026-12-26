@@ -32,13 +32,16 @@ import { inferMediaKind, probeVideoFile } from './engine/mediaLoader'
 import {
   clipSourceToEditedTime,
   computeProjectSegments,
+  editedToProjectPosition,
   getProjectDuration,
+  getVideoClipRanges,
   splitAudioClipAtTimelineTime,
   splitVideoClipAtEditedTime,
   trimAudioClipEdge,
   trimVideoClipEdge,
   type TimelineMarkerHighlight,
 } from './engine/multiTrack'
+import { moveKeyframesAtTime } from './engine/transformEngine'
 import { type SpeechBubblePreset } from './engine/speechBubbles'
 import {
   cuesToRawWordChunks,
@@ -60,6 +63,7 @@ import {
 } from './engine/timeline'
 import type {
   AudioClip,
+  CanvasInteractionMode,
   CaptionSettings,
   ComputeDevice,
   CustomFontEntry,
@@ -182,6 +186,7 @@ export default function App() {
   const [captions, setCaptions] = useState<CaptionSettings>(DEFAULT_CAPTIONS)
   const [framing, setFraming] = useState<FramingSettings>(DEFAULT_FRAMING)
   const [silence, setSilence] = useState<SilenceSettings>(DEFAULT_SILENCE)
+  const [canvasMode, setCanvasMode] = useState<CanvasInteractionMode>('select')
 
   const [modelId, setModelId] = useState<WhisperModelId>(
     'onnx-community/whisper-base.en_timestamped'
@@ -1286,6 +1291,7 @@ export default function App() {
     try {
       await exportEditedMp4({
         assetsById,
+        videoClips,
         segments,
         audioClips,
         textOverlays,
@@ -1299,7 +1305,7 @@ export default function App() {
       setExportProgress({ active: false, stage: '', percent: 0 })
       showToast(err instanceof Error ? err.message : 'MP4 export failed')
     }
-  }, [assetsById, segments, audioClips, textOverlays, captions, framing, showToast])
+  }, [assetsById, videoClips, segments, audioClips, textOverlays, captions, framing, showToast])
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -1308,7 +1314,10 @@ export default function App() {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
 
-      if (e.code === 'Space') {
+      if (e.key === 'Escape' && canvasMode !== 'select') {
+        e.preventDefault()
+        setCanvasMode('select')
+      } else if (e.code === 'Space') {
         e.preventDefault()
         setIsPlaying((p) => !p)
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -1339,6 +1348,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
     inStudio,
+    canvasMode,
     leftTab,
     selectedWordId,
     resolvedTranscriptAssetId,
@@ -1354,6 +1364,78 @@ export default function App() {
     selectedTimelineItem?.kind === 'video'
       ? videoClips.find((c) => c.id === selectedTimelineItem.id) ?? null
       : null
+
+  const videoClipRanges = useMemo(
+    () => getVideoClipRanges(videoClips, segments),
+    [videoClips, segments]
+  )
+
+  const playheadVideoClip = useMemo(() => {
+    const pos = editedToProjectPosition(currentEditedTime, segments)
+    if (pos.clipId) {
+      return videoClips.find((c) => c.id === pos.clipId) ?? null
+    }
+    return videoClips[0] ?? null
+  }, [currentEditedTime, segments, videoClips])
+
+  const activeVideoClip = selectedVideoClip ?? playheadVideoClip
+  const activeVideoAsset = activeVideoClip
+    ? assetsById[activeVideoClip.assetId] ?? null
+    : null
+  const activeClipRange = activeVideoClip
+    ? videoClipRanges.get(activeVideoClip.id)
+    : undefined
+  const activeClipEditedStart = activeClipRange?.editedStart ?? 0
+  const activeClipDuration =
+    activeClipRange?.duration ??
+    (activeVideoClip
+      ? Math.max(0.2, activeVideoClip.sourceEnd - activeVideoClip.sourceStart)
+      : 0)
+
+  const handleMoveClipKeyframe = useCallback(
+    (
+      kind: 'video' | 'text',
+      clipId: string,
+      oldLocalTime: number,
+      newLocalTime: number
+    ) => {
+      if (kind === 'video') {
+        const dur = videoClipRanges.get(clipId)?.duration
+        setVideoClips((prev) =>
+          prev.map((c) =>
+            c.id === clipId
+              ? {
+                  ...c,
+                  keyframes: moveKeyframesAtTime(
+                    c.keyframes,
+                    oldLocalTime,
+                    newLocalTime,
+                    dur
+                  ),
+                }
+              : c
+          )
+        )
+      } else {
+        setTextOverlays((prev) =>
+          prev.map((c) => {
+            if (c.id !== clipId) return c
+            const dur = Math.max(0.25, c.timelineEnd - c.timelineStart)
+            return {
+              ...c,
+              keyframes: moveKeyframesAtTime(
+                c.keyframes,
+                oldLocalTime,
+                newLocalTime,
+                dur
+              ),
+            }
+          })
+        )
+      }
+    },
+    [videoClipRanges]
+  )
 
   const selectedAudioClip =
     selectedTimelineItem?.kind === 'audio'
@@ -1842,6 +1924,7 @@ export default function App() {
           <div className="flex-1 min-h-0 min-w-0">
             <VideoPreview
               assetsById={assetsById}
+              videoClips={videoClips}
               segments={segments}
               audioClips={audioClips}
               textOverlays={textOverlays}
@@ -1849,8 +1932,11 @@ export default function App() {
               captions={captions}
               hoverPreviewStyle={hoverPreviewStyle}
               framing={framing}
+              canvasMode={canvasMode}
               seekRequest={seekRequest}
               isPlaying={isPlaying}
+              onCanvasModeChange={setCanvasMode}
+              onUpdateVideoClip={handleUpdateVideoClip}
               onPlayingChange={setIsPlaying}
               onTimeUpdate={(ed, src, assetId) => {
                 setCurrentEditedTime(ed)
@@ -1904,6 +1990,12 @@ export default function App() {
               silence={silence}
               exportProgress={exportProgress}
               selectedVideoClip={selectedVideoClip}
+              activeVideoClip={activeVideoClip}
+              activeVideoAsset={activeVideoAsset}
+              activeClipEditedStart={activeClipEditedStart}
+              activeClipDuration={activeClipDuration}
+              currentEditedTime={currentEditedTime}
+              canvasMode={canvasMode}
               selectedAudioClip={selectedAudioClip}
               selectedTextOverlay={selectedTextOverlay}
               selectedCaptionGroupId={selectedCaptionGroupId}
@@ -1912,6 +2004,11 @@ export default function App() {
               totalDuration={totalDuration}
               videoClipCount={videoClips.length}
               audioClipCount={audioClips.length}
+              onCanvasModeChange={setCanvasMode}
+              onSeekEdited={(editedTime) =>
+                setSeekRequest({ editedTime, nonce: Date.now() })
+              }
+              onPushHistory={pushHistory}
               onUpdateVideoClip={handleUpdateVideoClip}
               onUpdateAudioClip={handleUpdateAudioClip}
               onUpdateTextOverlay={handleUpdateTextOverlay}
@@ -2016,6 +2113,7 @@ export default function App() {
             onTrimAudioClip={handleTrimAudioClip}
             onMoveTextOverlay={handleMoveTextOverlay}
             onTrimTextOverlay={handleTrimTextOverlay}
+            onMoveClipKeyframe={handleMoveClipKeyframe}
             onCutHighlightToken={(assetId, tokenId) => {
               updateAssetTokens(assetId, (prev) =>
                 prev.map((t) => (t.id === tokenId ? { ...t, deleted: true } : t))
