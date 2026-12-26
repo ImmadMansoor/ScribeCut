@@ -881,6 +881,51 @@ export function VideoPreview({
     stopAllAudioTrackNodes,
   ])
 
+  const hasVisibleCaptionAtTime = useCallback(
+    (editedT: number): boolean => {
+      if (!captions.enabled || segments.length === 0) return false
+      const pos = editedToProjectPosition(editedT, segments)
+      if (!pos.assetId) return false
+      const groups = captionGroupsByAsset.get(pos.assetId)
+      if (!groups || groups.length === 0) return false
+      const sourceTime = pos.sourceTime
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i]
+        const next = groups[i + 1]
+        const effectiveStart = g.start - 0.03
+        const effectiveEnd = next
+          ? Math.min(g.end + 0.14, next.start - 0.01)
+          : g.end + 0.14
+        if (sourceTime >= effectiveStart && sourceTime <= effectiveEnd) {
+          return true
+        }
+      }
+      return false
+    },
+    [captions.enabled, segments, captionGroupsByAsset]
+  )
+
+  const canDragTextOnCanvas = useMemo(() => {
+    if (segments.length === 0 || canvasMode !== 'select') return false
+    const hasSelectedOverlay = Boolean(
+      selectedTextOverlayId &&
+        textOverlays.some(
+          (ov) =>
+            ov.id === selectedTextOverlayId &&
+            editedTime >= ov.timelineStart &&
+            editedTime <= ov.timelineEnd
+        )
+    )
+    return hasSelectedOverlay || hasVisibleCaptionAtTime(editedTime)
+  }, [
+    segments.length,
+    canvasMode,
+    selectedTextOverlayId,
+    textOverlays,
+    editedTime,
+    hasVisibleCaptionAtTime,
+  ])
+
   // Drag-to-position directly on the canvas (single click still toggles Play/Pause)
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0 || segments.length === 0) return
@@ -891,7 +936,7 @@ export function VideoPreview({
     const rect = canvas.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return
 
-    // Determine whether we're dragging the selected active Text Overlay or Auto Captions
+    // Determine whether we're dragging the selected active Text Overlay or visible Auto Captions
     const activeOverlay = selectedTextOverlayId
       ? textOverlays.find(
           (ov) =>
@@ -900,6 +945,17 @@ export function VideoPreview({
             editedTimeRef.current <= ov.timelineEnd
         ) ?? null
       : null
+
+    const canDragCaptions =
+      !activeOverlay && hasVisibleCaptionAtTime(editedTimeRef.current)
+
+    // If neither a text overlay nor a caption is visible right now, only handle click Play/Pause
+    if (!activeOverlay && !canDragCaptions) {
+      if (totalDuration > 0.05) {
+        onPlayingChange(!isPlaying)
+      }
+      return
+    }
 
     const startClientX = e.clientX
     const startClientY = e.clientY
@@ -925,7 +981,7 @@ export function VideoPreview({
 
       if (activeOverlay) {
         onMoveTextOverlayPosition(activeOverlay.id, Math.round(pctX), Math.round(pctY))
-      } else if (captions.enabled) {
+      } else if (canDragCaptions) {
         onMoveCaptionPosition(Math.round(pctX), Math.round(pctY))
       }
     }
@@ -1100,8 +1156,14 @@ export function VideoPreview({
               <canvas
                 ref={canvasRef}
                 onPointerDown={handleCanvasPointerDown}
-                title="Click to play/pause • Drag to reposition captions or text"
-                className="max-w-full max-h-full w-auto h-auto border border-[#262630] object-contain cursor-move"
+                title={
+                  canDragTextOnCanvas
+                    ? 'Click to play/pause • Drag to reposition captions or text'
+                    : 'Click to play/pause'
+                }
+                className={`max-w-full max-h-full w-auto h-auto border border-[#262630] object-contain ${
+                  canDragTextOnCanvas ? 'cursor-move' : 'cursor-pointer'
+                }`}
                 style={{
                   aspectRatio: `${previewDims.width} / ${previewDims.height}`,
                 }}
