@@ -50,7 +50,7 @@ export function AudioBinPanel({
             handleFiles(e.dataTransfer.files)
           }}
           onClick={() => inputRef.current?.click()}
-          className={`border border-dashed px-3 py-3.5 text-center cursor-pointer transition-colors ${
+          className={`rounded-xl border border-dashed px-3 py-3.5 text-center cursor-pointer transition-colors ${
             dragging
               ? 'border-[#C6FF34] bg-[#C6FF34]/12'
               : 'border-[#2E2E3A] bg-[#0A0A0E] hover:border-[#C6FF34]'
@@ -67,7 +67,7 @@ export function AudioBinPanel({
               e.target.value = ''
             }}
           />
-          <div className="inline-flex items-center justify-center w-8 h-8 bg-[#7F3AED] text-white mb-1.5">
+          <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#7F3AED] text-white mb-1.5">
             <Music className="w-4 h-4" />
           </div>
           <div className="font-display font-bold text-xs uppercase tracking-wider text-white">
@@ -88,7 +88,7 @@ export function AudioBinPanel({
           </div>
 
           {audioAssets.length === 0 ? (
-            <div className="border border-[#1E1E26] bg-black p-4 text-center">
+            <div className="rounded-lg border border-[#1E1E26] bg-black p-4 text-center">
               <p className="text-xs text-zinc-400">
                 No audio files imported yet. Drop background music, SFX, or voiceover
                 MP3/WAV files above.
@@ -99,9 +99,9 @@ export function AudioBinPanel({
               {audioAssets.map((asset) => (
                 <div
                   key={asset.id}
-                  className="border border-[#222229] hover:border-[#7F3AED] bg-black p-2 flex items-center gap-2.5 transition-colors"
+                  className="rounded-lg border border-[#222229] hover:border-[#7F3AED] bg-black p-2 flex items-center gap-2.5 transition-colors"
                 >
-                  <div className="w-8 h-8 bg-[#7F3AED]/20 border border-[#7F3AED]/50 text-[#C6FF34] flex items-center justify-center shrink-0">
+                  <div className="w-8 h-8 rounded-md bg-[#7F3AED]/20 border border-[#7F3AED]/50 text-[#C6FF34] flex items-center justify-center shrink-0">
                     {asset.analyzing ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
@@ -141,7 +141,7 @@ export function AudioBinPanel({
                     disabled={asset.analyzing || !asset.analysis}
                     onClick={() => onAddAudioToTimeline(asset.id)}
                     title="Add to Audio Track on timeline"
-                    className="px-2 py-1 bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black font-mono-tech text-[10px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    className="px-2 py-1 rounded-md bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black font-mono-tech text-[10px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer shrink-0"
                   >
                     <Plus className="w-3 h-3 stroke-[2.6]" />
                     Track
@@ -176,7 +176,7 @@ export function AudioBinPanel({
                   <div
                     key={clip.id}
                     onClick={() => onSelectAudioClip(clip.id)}
-                    className={`border p-2.5 bg-black space-y-2.5 transition-colors cursor-pointer ${
+                    className={`rounded-lg border p-2.5 bg-black space-y-2.5 transition-colors cursor-pointer ${
                       isSelected ? 'border-[#C6FF34]' : 'border-[#222229] hover:border-[#3A3A48]'
                     }`}
                   >
@@ -199,7 +199,7 @@ export function AudioBinPanel({
                             onUpdateAudioClip(clip.id, { muted: !clip.muted })
                           }}
                           title={clip.muted ? 'Unmute track' : 'Mute track'}
-                          className="p-1 border border-[#2A2A34] hover:border-white text-zinc-300 cursor-pointer"
+                          className="p-1 rounded-md border border-[#2A2A34] hover:border-white text-zinc-300 cursor-pointer"
                         >
                           {clip.muted ? (
                             <VolumeX className="w-3.5 h-3.5 text-rose-400" />
@@ -214,7 +214,7 @@ export function AudioBinPanel({
                             onDeleteAudioClip(clip.id)
                           }}
                           title="Remove from timeline"
-                          className="p-1 border border-[#2A2A34] hover:border-rose-500 text-zinc-400 hover:text-rose-400 cursor-pointer"
+                          className="p-1 rounded-md border border-[#2A2A34] hover:border-rose-500 text-zinc-400 hover:text-rose-400 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>

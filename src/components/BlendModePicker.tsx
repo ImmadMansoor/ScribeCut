@@ -74,7 +74,7 @@ export function BlendModePicker({
               return !v
             })
           }}
-          className={`w-full bg-[#0A0A0E] border px-2.5 py-1.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+          className={`w-full rounded-md bg-[#0A0A0E] border px-2.5 py-1.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
             open ? 'border-[#C6FF34]' : 'border-[#2A2A34] hover:border-[#7F3AED]'
           }`}
         >
@@ -97,7 +97,7 @@ export function BlendModePicker({
           <div
             role="listbox"
             onMouseLeave={() => onHoverMode?.(null)}
-            className="absolute left-0 right-0 top-full mt-1 z-50 bg-[#08080C] border border-[#C6FF34] shadow-2xl max-h-64 overflow-y-auto"
+            className="absolute left-0 right-0 top-full mt-1 z-50 rounded-lg bg-[#08080C] border border-[#C6FF34] shadow-2xl max-h-64 overflow-y-auto"
           >
             {BLEND_MODE_GROUPS.map((group) => (
               <div key={group.label}>
@@ -160,7 +160,7 @@ export function BlendModePicker({
                 onHoverMode?.(null)
                 onChange(id)
               }}
-              className={`py-1 px-1 border font-mono-tech text-[9px] uppercase truncate transition-colors cursor-pointer ${
+              className={`py-1 px-1 rounded-md border font-mono-tech text-[9px] uppercase truncate transition-colors cursor-pointer ${
                 selected
                   ? 'border-[#C6FF34] bg-[#C6FF34] text-black font-bold'
                   : 'border-[#262630] bg-[#0A0A0E] text-zinc-300 hover:border-[#C6FF34] hover:text-white'

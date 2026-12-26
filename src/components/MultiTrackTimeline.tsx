@@ -401,7 +401,7 @@ export function MultiTrackTimeline({
             onClick={onUndo}
             disabled={!canUndo}
             title="Undo (Ctrl+Z)"
-            className="p-1.5 border border-[#222229] bg-[#0A0A0E] hover:border-white text-zinc-300 disabled:opacity-30 cursor-pointer"
+            className="p-1.5 rounded-md border border-[#222229] bg-[#0A0A0E] hover:border-white text-zinc-300 disabled:opacity-30 cursor-pointer transition-colors"
           >
             <Undo2 className="w-3.5 h-3.5" />
           </button>
@@ -410,7 +410,7 @@ export function MultiTrackTimeline({
             onClick={onRedo}
             disabled={!canRedo}
             title="Redo (Ctrl+Y)"
-            className="p-1.5 border border-[#222229] bg-[#0A0A0E] hover:border-white text-zinc-300 disabled:opacity-30 cursor-pointer"
+            className="p-1.5 rounded-md border border-[#222229] bg-[#0A0A0E] hover:border-white text-zinc-300 disabled:opacity-30 cursor-pointer transition-colors"
           >
             <Redo2 className="w-3.5 h-3.5" />
           </button>
@@ -422,7 +422,7 @@ export function MultiTrackTimeline({
             onClick={onSplitAtPlayhead}
             disabled={videoClips.length === 0 && audioClips.length === 0}
             title="Split clip at playhead (S)"
-            className="px-2 py-1 border border-[#2A2A34] bg-[#0D0D12] hover:border-[#C6FF34] text-white disabled:opacity-35 font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 cursor-pointer"
+            className="px-2 py-1 rounded-md border border-[#2A2A34] bg-[#0D0D12] hover:border-[#C6FF34] text-white disabled:opacity-35 font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 cursor-pointer transition-colors"
           >
             <Scissors className="w-3 h-3 text-[#C6FF34]" />
             Split
@@ -433,7 +433,7 @@ export function MultiTrackTimeline({
             onClick={onDeleteSelected}
             disabled={!selectedItem}
             title="Delete selected clip (Del)"
-            className="px-2 py-1 border border-[#2A2A34] bg-[#0D0D12] hover:border-rose-500 text-zinc-200 hover:text-rose-400 disabled:opacity-35 font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 cursor-pointer"
+            className="px-2 py-1 rounded-md border border-[#2A2A34] bg-[#0D0D12] hover:border-rose-500 text-zinc-200 hover:text-rose-400 disabled:opacity-35 font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 cursor-pointer transition-colors"
           >
             <Trash2 className="w-3 h-3" />
             <span className="hidden md:inline">Delete</span>
@@ -446,7 +446,7 @@ export function MultiTrackTimeline({
                 disabled={selectedVideoIdx === 0}
                 onClick={() => onMoveVideoClip(videoClips[selectedVideoIdx].id, -1)}
                 title="Move video clip earlier"
-                className="p-1 border border-[#222229] bg-[#0A0A0E] hover:border-white text-zinc-300 disabled:opacity-30 cursor-pointer"
+                className="p-1 rounded-md border border-[#222229] bg-[#0A0A0E] hover:border-white text-zinc-300 disabled:opacity-30 cursor-pointer"
               >
                 <ChevronLeft className="w-3 h-3" />
               </button>
@@ -455,7 +455,7 @@ export function MultiTrackTimeline({
                 disabled={selectedVideoIdx === videoClips.length - 1}
                 onClick={() => onMoveVideoClip(videoClips[selectedVideoIdx].id, 1)}
                 title="Move video clip later"
-                className="p-1 border border-[#222229] bg-[#0A0A0E] hover:border-white text-zinc-300 disabled:opacity-30 cursor-pointer"
+                className="p-1 rounded-md border border-[#222229] bg-[#0A0A0E] hover:border-white text-zinc-300 disabled:opacity-30 cursor-pointer"
               >
                 <ChevronRight className="w-3 h-3" />
               </button>
@@ -466,7 +466,7 @@ export function MultiTrackTimeline({
             type="button"
             onClick={() => setShowHighlights((v) => !v)}
             title="Show/hide highlighted filler words & silences on timeline"
-            className={`px-2 py-1 border font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 transition-colors cursor-pointer ml-1 ${
+            className={`px-2 py-1 rounded-md border font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 transition-colors cursor-pointer ml-1 ${
               showHighlights
                 ? 'border-[#7F3AED] bg-[#7F3AED]/20 text-[#C6FF34]'
                 : 'border-[#222229] bg-[#0A0A0E] text-zinc-400 hover:text-white'
@@ -487,7 +487,7 @@ export function MultiTrackTimeline({
                 setPxPerSec((z) => Math.max(MIN_PX_PER_SEC, Math.round(z * 0.78)))
               }
               title="Zoom out timeline"
-              className="p-1 border border-[#222229] hover:border-white text-zinc-400 hover:text-white cursor-pointer"
+              className="p-1 rounded-md border border-[#222229] hover:border-white text-zinc-400 hover:text-white cursor-pointer"
             >
               <ZoomOut className="w-3 h-3" />
             </button>
@@ -506,7 +506,7 @@ export function MultiTrackTimeline({
                 setPxPerSec((z) => Math.min(MAX_PX_PER_SEC, Math.round(z * 1.25)))
               }
               title="Zoom in timeline"
-              className="p-1 border border-[#222229] hover:border-white text-zinc-400 hover:text-white cursor-pointer"
+              className="p-1 rounded-md border border-[#222229] hover:border-white text-zinc-400 hover:text-white cursor-pointer"
             >
               <ZoomIn className="w-3 h-3" />
             </button>
@@ -514,7 +514,7 @@ export function MultiTrackTimeline({
               type="button"
               onClick={handleFitZoom}
               title="Fit project to timeline"
-              className="p-1 border border-[#222229] hover:border-[#C6FF34] text-zinc-400 hover:text-[#C6FF34] cursor-pointer"
+              className="p-1 rounded-md border border-[#222229] hover:border-[#C6FF34] text-zinc-400 hover:text-[#C6FF34] cursor-pointer"
             >
               <Maximize2 className="w-3 h-3" />
             </button>
@@ -620,9 +620,9 @@ export function MultiTrackTimeline({
                         left: `${leftPx}px`,
                         width: `${widthPx}px`,
                       }}
-                      className={`absolute top-0.5 bottom-0.5 overflow-hidden border transition-colors cursor-grab active:cursor-grabbing flex items-center px-2 ${
+                      className={`absolute top-0.5 bottom-0.5 rounded-md overflow-hidden border transition-colors cursor-grab active:cursor-grabbing flex items-center px-2 ${
                         isSelected
-                          ? 'border-[#C6FF34] bg-amber-500/30 z-10'
+                          ? 'border-[#C6FF34] bg-amber-500/30 z-10 shadow-[0_0_0_1px_rgba(198,255,52,0.35)]'
                           : 'border-amber-500/45 bg-amber-500/15 hover:border-amber-400'
                       }`}
                     >
@@ -692,7 +692,7 @@ export function MultiTrackTimeline({
               }}
             >
               {videoClips.length === 0 ? (
-                <div className="absolute inset-y-1.5 left-3 right-3 max-w-md border border-dashed border-[#262632] bg-[#0B0B10] flex items-center px-3 font-mono-tech text-[10px] uppercase tracking-wider text-zinc-500 pointer-events-none">
+                <div className="absolute inset-y-1.5 left-3 right-3 max-w-md rounded-lg border border-dashed border-[#262632] bg-[#0B0B10] flex items-center px-3 font-mono-tech text-[10px] uppercase tracking-wider text-zinc-500 pointer-events-none">
                   Import videos in Media tab or drop clips here to start building your timeline
                 </div>
               ) : (
@@ -726,21 +726,21 @@ export function MultiTrackTimeline({
                         left: `${leftPx}px`,
                         width: `${widthPx}px`,
                       }}
-                      className={`absolute top-1 bottom-1 overflow-hidden border transition-colors cursor-pointer ${
+                      className={`absolute top-1 bottom-1 rounded-lg overflow-hidden border transition-colors cursor-pointer ${
                         isSelected
-                          ? 'border-[#C6FF34] bg-[#161B12] z-10'
+                          ? 'border-[#C6FF34] bg-[#161B12] z-10 shadow-[0_0_0_1px_rgba(198,255,52,0.35)]'
                           : 'border-[#2B3324] bg-[#10130E] hover:border-[#7F3AED]'
                       }`}
                     >
                       {/* Subtle waveform bars behind clip */}
                       {clipPeaks.length > 0 && (
-                        <div className="pointer-events-none absolute inset-x-1 bottom-0.5 top-4 flex items-end gap-[1px] opacity-45">
+                        <div className="pointer-events-none absolute inset-x-1.5 bottom-0.5 top-4 flex items-end gap-[1px] opacity-45">
                           {clipPeaks
                             .filter((_, i) => i % barStride === 0)
                             .map((p, idx) => (
                               <span
                                 key={idx}
-                                className="flex-1 bg-[#C6FF34]"
+                                className="flex-1 rounded-t-[1px] bg-[#C6FF34]"
                                 style={{
                                   height: `${Math.max(12, Math.round(p * 100))}%`,
                                 }}
@@ -750,22 +750,22 @@ export function MultiTrackTimeline({
                       )}
 
                       {/* Clip Header */}
-                      <div className="relative z-10 pl-2 pr-3 py-0.5 flex items-center justify-between gap-1 bg-black/55">
+                      <div className="relative z-10 pl-2.5 pr-3 py-0.5 flex items-center justify-between gap-1 bg-black/55">
                         <span className="font-mono-tech text-[10px] font-semibold text-white truncate">
                           {clip.name}
                         </span>
                         <div className="flex items-center gap-1 shrink-0">
                           {clip.speed?.reverse && (
-                            <span className="px-1 bg-[#7F3AED] text-white font-mono-tech text-[8px] font-bold uppercase">
+                            <span className="px-1 rounded bg-[#7F3AED] text-white font-mono-tech text-[8px] font-bold uppercase">
                               REV
                             </span>
                           )}
                           {clip.speed?.rampPoints && clip.speed.rampPoints.length >= 2 ? (
-                            <span className="px-1 bg-amber-400 text-black font-mono-tech text-[8px] font-bold uppercase">
+                            <span className="px-1 rounded bg-amber-400 text-black font-mono-tech text-[8px] font-bold uppercase">
                               RAMP
                             </span>
                           ) : clip.speed && Math.abs(clip.speed.rate - 1) >= 0.02 ? (
-                            <span className="px-1 bg-[#C6FF34]/20 border border-[#C6FF34]/60 text-[#C6FF34] font-mono-tech text-[8px] font-bold">
+                            <span className="px-1 rounded bg-[#C6FF34]/20 border border-[#C6FF34]/60 text-[#C6FF34] font-mono-tech text-[8px] font-bold">
                               {clip.speed.rate}x
                             </span>
                           ) : null}
@@ -852,7 +852,7 @@ export function MultiTrackTimeline({
                         ? `Transition: ${clip.transitionIn?.id} (${clip.transitionIn?.duration.toFixed(2)}s) — click to edit`
                         : 'Click to add a cut transition between clips'
                     }
-                    className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 w-4 h-4 rotate-45 border flex items-center justify-center transition-all cursor-pointer ${
+                    className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 w-4 h-4 rounded-[3px] rotate-45 border flex items-center justify-center transition-all cursor-pointer ${
                       hasTrans
                         ? 'bg-[#C6FF34] border-black shadow-lg scale-105'
                         : 'bg-black/85 border-[#3A3A48] hover:border-[#C6FF34] hover:bg-[#1C1C26]'
@@ -908,7 +908,7 @@ export function MultiTrackTimeline({
                         ? `Filler "${h.label}" — hover or click to delete`
                         : `Silence ${h.label} — hover or click to delete`
                     }
-                    className={`absolute top-1 bottom-1 z-20 transition-all cursor-pointer border-x ${
+                    className={`absolute top-1.5 bottom-1.5 z-20 rounded-md transition-all cursor-pointer border ${
                       isFiller
                         ? isHovered
                           ? 'bg-[#7F3AED]/70 border-[#C6FF34]'
@@ -939,7 +939,7 @@ export function MultiTrackTimeline({
               }}
             >
               {audioClips.length === 0 ? (
-                <div className="absolute inset-y-1.5 left-3 right-3 max-w-md border border-dashed border-[#20202A] bg-[#09090D] flex items-center px-3 font-mono-tech text-[10px] uppercase tracking-wider text-zinc-600 pointer-events-none truncate">
+                <div className="absolute inset-y-1.5 left-3 right-3 max-w-md rounded-lg border border-dashed border-[#20202A] bg-[#09090D] flex items-center px-3 font-mono-tech text-[10px] uppercase tracking-wider text-zinc-600 pointer-events-none truncate">
                   Audio Track — Add MP3 / WAV from Audio tab
                 </div>
               ) : (
@@ -971,9 +971,9 @@ export function MultiTrackTimeline({
                         left: `${leftPx}px`,
                         width: `${widthPx}px`,
                       }}
-                      className={`absolute top-1 bottom-1 overflow-hidden border transition-colors cursor-grab active:cursor-grabbing ${
+                      className={`absolute top-1 bottom-1 rounded-lg overflow-hidden border transition-colors cursor-grab active:cursor-grabbing ${
                         isSelected
-                          ? 'border-[#C6FF34] bg-[#1C142B] z-10'
+                          ? 'border-[#C6FF34] bg-[#1C142B] z-10 shadow-[0_0_0_1px_rgba(198,255,52,0.35)]'
                           : 'border-[#442C6E] bg-[#140E20] hover:border-[#7F3AED]'
                       } ${clip.muted ? 'opacity-45' : ''}`}
                     >
@@ -1024,7 +1024,7 @@ export function MultiTrackTimeline({
               className="pointer-events-none absolute top-0 bottom-0 w-[2px] bg-white z-30"
               style={{ left: `${playheadX}px` }}
             >
-              <div className="w-2.5 h-3 bg-[#C6FF34] -ml-[4px] border border-black" />
+              <div className="w-2.5 h-3 rounded-b-sm rounded-t-[2px] bg-[#C6FF34] -ml-[4px] border border-black shadow" />
             </div>
 
             {/* Floating Hover / Click Popover for Highlighted Filler Word or Silence */}
@@ -1039,10 +1039,10 @@ export function MultiTrackTimeline({
                     Math.min(timelineWidth - 220, activeHighlightStillExists.x - 105)
                   )}px`,
                 }}
-                className="absolute top-1 z-40 bg-black border border-[#C6FF34] shadow-2xl px-2 py-1.5 flex items-center gap-1.5"
+                className="absolute top-1 z-40 rounded-lg bg-black/95 border border-[#C6FF34] shadow-2xl px-2 py-1.5 flex items-center gap-1.5"
               >
                 <span
-                  className={`font-mono-tech text-[9px] font-bold uppercase px-1.5 py-0.5 ${
+                  className={`rounded font-mono-tech text-[9px] font-bold uppercase px-1.5 py-0.5 ${
                     activeHighlightStillExists.item.kind === 'filler'
                       ? 'bg-[#7F3AED] text-white'
                       : 'bg-amber-500 text-black'
@@ -1062,7 +1062,7 @@ export function MultiTrackTimeline({
                     )
                     setActiveHighlight(null)
                   }}
-                  className="px-2 py-0.5 bg-rose-600 hover:bg-rose-500 text-white font-mono-tech text-[10px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer"
+                  className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-mono-tech text-[10px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer"
                   title="Delete / cut this section"
                 >
                   <Trash2 className="w-3 h-3" />
@@ -1072,7 +1072,7 @@ export function MultiTrackTimeline({
                 <button
                   type="button"
                   onClick={() => onPreviewHighlightToken(activeHighlightStillExists.item)}
-                  className="p-1 border border-[#2E2E3A] hover:border-[#C6FF34] text-zinc-200 hover:text-[#C6FF34] cursor-pointer"
+                  className="p-1 rounded border border-[#2E2E3A] hover:border-[#C6FF34] text-zinc-200 hover:text-[#C6FF34] cursor-pointer"
                   title="Preview this section"
                 >
                   <Play className="w-3 h-3 fill-current" />
@@ -1087,7 +1087,7 @@ export function MultiTrackTimeline({
                     )
                     setActiveHighlight(null)
                   }}
-                  className="p-1 border border-[#2E2E3A] hover:border-white text-zinc-400 hover:text-white cursor-pointer"
+                  className="p-1 rounded border border-[#2E2E3A] hover:border-white text-zinc-400 hover:text-white cursor-pointer"
                   title="Keep & dismiss highlight"
                 >
                   <EyeOff className="w-3 h-3" />

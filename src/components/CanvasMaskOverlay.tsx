@@ -197,19 +197,19 @@ export function CanvasMaskOverlay({
             <div
               onPointerDown={(e) => startSizeDrag(e, 'y')}
               title="Drag to adjust mask height"
-              className="absolute left-1/2 -translate-x-1/2 -bottom-2 w-6 h-2.5 bg-white border border-black cursor-ns-resize"
+              className="absolute left-1/2 -translate-x-1/2 -bottom-2 w-6 h-2.5 rounded-full bg-white border border-black cursor-ns-resize shadow"
             />
             {!isMirror && (
               <>
                 <div
                   onPointerDown={(e) => startSizeDrag(e, 'x')}
                   title="Drag to adjust mask width"
-                  className="absolute top-1/2 -translate-y-1/2 -right-2 w-2.5 h-6 bg-white border border-black cursor-ew-resize"
+                  className="absolute top-1/2 -translate-y-1/2 -right-2 w-2.5 h-6 rounded-full bg-white border border-black cursor-ew-resize shadow"
                 />
                 <div
                   onPointerDown={(e) => startSizeDrag(e, 'both')}
                   title="Drag corner to resize mask"
-                  className="absolute -right-2 -bottom-2 w-3.5 h-3.5 bg-[#C6FF34] border-2 border-black cursor-nwse-resize"
+                  className="absolute -right-2 -bottom-2 w-3.5 h-3.5 rounded-sm bg-[#C6FF34] border-2 border-black cursor-nwse-resize shadow"
                 />
               </>
             )}
@@ -218,16 +218,16 @@ export function CanvasMaskOverlay({
       </div>
 
       {/* Top HUD */}
-      <div className="absolute top-2 left-2 px-2 py-0.5 bg-black/85 border border-[#C6FF34] font-mono-tech text-[9px] uppercase text-[#C6FF34] pointer-events-none">
-        MASK: {mask.shape} • {mask.rotation}° • Feather {mask.feather}%
+      <div className="absolute top-2 left-2 max-w-[46%] truncate px-2 py-1 rounded-md bg-black/85 border border-[#C6FF34]/80 font-mono-tech text-[9px] uppercase text-[#C6FF34] pointer-events-none">
+        {mask.shape} • {mask.rotation}° • {mask.feather}%
       </div>
 
       {/* Top-Right Quick Actions */}
-      <div className="absolute top-2 right-2 flex items-center gap-1">
+      <div className="absolute top-2 right-2 flex items-center gap-1 z-30">
         <button
           type="button"
           onClick={() => updateMask({ invert: !mask.invert })}
-          className={`px-2 py-0.5 border font-mono-tech text-[9px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer ${
+          className={`px-2 py-1 rounded-md border font-mono-tech text-[9px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer transition-colors ${
             mask.invert
               ? 'border-[#7F3AED] bg-[#7F3AED] text-white'
               : 'border-[#2A2A34] bg-black/90 text-zinc-200 hover:border-white'
@@ -239,9 +239,9 @@ export function CanvasMaskOverlay({
         <button
           type="button"
           onClick={onExitMode}
-          className="px-2 py-0.5 bg-[#C6FF34] text-black font-mono-tech text-[9px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer shadow-lg"
+          className="px-2.5 py-1 rounded-md bg-[#C6FF34] hover:bg-white text-black font-mono-tech text-[9px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer shadow-lg transition-colors"
         >
-          <Check className="w-3 h-3" />
+          <Check className="w-3 h-3 stroke-[2.5]" />
           Done
         </button>
       </div>

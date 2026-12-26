@@ -84,7 +84,7 @@ export function LandingDropzone({
               <button
                 type="button"
                 onClick={() => inputRef.current?.click()}
-                className="px-6 py-3.5 bg-[#C6FF34] hover:bg-white text-black font-display font-bold text-sm uppercase tracking-wider inline-flex items-center gap-2.5 transition-colors cursor-pointer"
+                className="px-6 py-3.5 rounded-lg bg-[#C6FF34] hover:bg-white text-black font-display font-bold text-sm uppercase tracking-wider inline-flex items-center gap-2.5 transition-colors cursor-pointer"
               >
                 <Upload className="w-4 h-4 stroke-[2.5]" />
                 Import Media
@@ -93,7 +93,7 @@ export function LandingDropzone({
               <button
                 type="button"
                 onClick={onNewTimeline}
-                className="px-6 py-3.5 bg-[#7F3AED] hover:bg-[#9354ff] text-white font-display font-bold text-sm uppercase tracking-wider inline-flex items-center gap-2.5 transition-colors cursor-pointer"
+                className="px-6 py-3.5 rounded-lg bg-[#7F3AED] hover:bg-[#9354ff] text-white font-display font-bold text-sm uppercase tracking-wider inline-flex items-center gap-2.5 transition-colors cursor-pointer"
               >
                 <Layers className="w-4 h-4 stroke-[2.2]" />
                 + New Timeline
@@ -104,7 +104,7 @@ export function LandingDropzone({
                   <button
                     type="button"
                     onClick={() => projectInputRef.current?.click()}
-                    className="px-5 py-3.5 bg-black/80 hover:border-[#C6FF34] border border-white/25 text-white font-display font-bold text-sm uppercase tracking-wider inline-flex items-center gap-2 transition-colors cursor-pointer"
+                    className="px-5 py-3.5 rounded-lg bg-black/80 hover:border-[#C6FF34] border border-white/25 text-white font-display font-bold text-sm uppercase tracking-wider inline-flex items-center gap-2 transition-colors cursor-pointer"
                   >
                     <FolderOpen className="w-4 h-4 text-[#C6FF34]" />
                     Open .scribecut
@@ -127,7 +127,7 @@ export function LandingDropzone({
                 <button
                   type="button"
                   onClick={onResumeAutosave}
-                  className="px-4 py-3.5 bg-black/80 hover:border-[#C6FF34] border border-[#C6FF34]/50 text-[#C6FF34] font-mono-tech text-xs font-bold uppercase tracking-wider inline-flex items-center gap-2 transition-colors cursor-pointer"
+                  className="px-4 py-3.5 rounded-lg bg-black/80 hover:border-[#C6FF34] border border-[#C6FF34]/50 text-[#C6FF34] font-mono-tech text-xs font-bold uppercase tracking-wider inline-flex items-center gap-2 transition-colors cursor-pointer"
                 >
                   <History className="w-4 h-4" />
                   Resume Draft: {autosaveDraftName}
@@ -191,7 +191,7 @@ export function LandingDropzone({
 
             <div className="pointer-events-none absolute bottom-0 right-0 w-44 h-44 halftone-corner-lime opacity-70" />
 
-            <div className="relative z-10 w-14 h-14 border border-[#7F3AED] bg-[#7F3AED]/20 flex items-center justify-center mb-6">
+            <div className="relative z-10 w-14 h-14 rounded-xl border border-[#7F3AED] bg-[#7F3AED]/20 flex items-center justify-center mb-6">
               <Upload className="w-6 h-6 text-[#C6FF34]" />
             </div>
 
@@ -203,7 +203,7 @@ export function LandingDropzone({
               with zero uploads and zero accounts.
             </p>
 
-            <div className="relative z-10 font-mono-tech text-[11px] uppercase tracking-widest text-black bg-[#C6FF34] font-bold inline-flex items-center gap-1.5 px-4 py-2">
+            <div className="relative z-10 rounded-md font-mono-tech text-[11px] uppercase tracking-widest text-black bg-[#C6FF34] font-bold inline-flex items-center gap-1.5 px-4 py-2">
               Browse Files <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5]" />
             </div>
           </div>

@@ -1038,7 +1038,7 @@ export function VideoPreview({
 
         <div className="flex items-center gap-2 flex-wrap">
           {/* Interactive Canvas Mode Toggle: Select / Transform / Crop / Mask */}
-          <div className="flex items-center border border-[#222229] bg-[#0A0A0D]">
+          <div className="flex items-center rounded-md overflow-hidden border border-[#222229] bg-[#0A0A0D] p-0.5 gap-0.5">
             {(
               [
                 { id: 'select' as const, label: 'Select', icon: MousePointer2 },
@@ -1064,7 +1064,7 @@ export function VideoPreview({
                       ? 'Pick a mask shape in Color → Mask first'
                       : `${m.label} canvas mode`
                   }
-                  className={`px-2 py-1 font-mono-tech text-[10px] font-bold uppercase inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-35 ${
+                  className={`px-2 py-1 rounded font-mono-tech text-[10px] font-bold uppercase inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-35 ${
                     canvasMode === m.id
                       ? m.id === 'crop'
                         ? 'bg-[#7F3AED] text-white'
@@ -1079,13 +1079,13 @@ export function VideoPreview({
             })}
           </div>
 
-          <div className="flex items-center border border-[#222229] bg-[#0A0A0D]">
+          <div className="flex items-center rounded-md overflow-hidden border border-[#222229] bg-[#0A0A0D] p-0.5 gap-0.5">
             {(['original', '9:16', '1:1', '16:9'] as AspectRatio[]).map((ratio) => (
               <button
                 key={ratio}
                 type="button"
                 onClick={() => onAspectRatioChange(ratio)}
-                className={`px-2.5 py-1 font-mono-tech text-[10px] font-bold uppercase transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 rounded font-mono-tech text-[10px] font-bold uppercase transition-colors cursor-pointer ${
                   framing.aspectRatio === ratio
                     ? 'bg-[#C6FF34] text-black'
                     : 'text-zinc-400 hover:text-white'
@@ -1139,7 +1139,7 @@ export function VideoPreview({
         className="flex-1 min-h-0 flex items-center justify-center bg-black p-3 cursor-pointer relative overflow-hidden"
       >
         {segments.length === 0 ? (
-          <div className="flex flex-col items-center justify-center text-center px-6 py-10 border border-[#1E1E26] bg-[#07070A] max-w-sm w-full">
+          <div className="flex flex-col items-center justify-center text-center px-6 py-10 rounded-xl border border-[#1E1E26] bg-[#07070A] max-w-sm w-full">
             <Film className="w-8 h-8 text-[#7F3AED] mb-3" />
             <div className="font-display font-bold text-sm uppercase tracking-wider text-white">
               Empty Timeline
@@ -1161,7 +1161,7 @@ export function VideoPreview({
                     ? 'Click to play/pause • Drag to reposition captions or text'
                     : 'Click to play/pause'
                 }
-                className={`max-w-full max-h-full w-auto h-auto border border-[#262630] object-contain ${
+                className={`max-w-full max-h-full w-auto h-auto rounded-lg border border-[#262630] object-contain ${
                   canDragTextOnCanvas ? 'cursor-move' : 'cursor-pointer'
                 }`}
                 style={{
@@ -1207,7 +1207,7 @@ export function VideoPreview({
                   {dragSnap.snapY && (
                     <div className="absolute left-0 right-0 top-1/2 h-px bg-[#C6FF34]/80" />
                   )}
-                  <div className="absolute top-2 left-2 px-2 py-0.5 bg-black/85 border border-[#C6FF34] font-mono-tech text-[9px] uppercase text-[#C6FF34] inline-flex items-center gap-1">
+                  <div className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/85 border border-[#C6FF34] font-mono-tech text-[9px] uppercase text-[#C6FF34] inline-flex items-center gap-1">
                     <Move className="w-3 h-3" />
                     {dragSnap.label}
                   </div>
@@ -1217,7 +1217,7 @@ export function VideoPreview({
 
             {!isPlaying && !dragSnap.active && canvasMode === 'select' && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                <div className="w-14 h-14 bg-[#C6FF34] text-black flex items-center justify-center border-2 border-black shadow-xl">
+                <div className="w-14 h-14 rounded-2xl bg-[#C6FF34] text-black flex items-center justify-center border-2 border-black shadow-xl">
                   <Play className="w-6 h-6 ml-0.5 fill-black" />
                 </div>
               </div>
@@ -1227,12 +1227,12 @@ export function VideoPreview({
             {isFullscreen && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="absolute bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3 py-2 bg-black/90 border border-[#2A2A34] shadow-2xl"
+                className="absolute bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3 py-2 rounded-xl bg-black/90 border border-[#2A2A34] shadow-2xl"
               >
                 <button
                   type="button"
                   onClick={() => onPlayingChange(!isPlaying)}
-                  className="px-3 py-1 bg-[#C6FF34] text-black font-mono-tech text-xs font-bold uppercase inline-flex items-center gap-1 cursor-pointer"
+                  className="px-3 py-1 rounded-md bg-[#C6FF34] text-black font-mono-tech text-xs font-bold uppercase inline-flex items-center gap-1 cursor-pointer"
                 >
                   {isPlaying ? <Pause className="w-3.5 h-3.5 fill-black" /> : <Play className="w-3.5 h-3.5 fill-black" />}
                   {isPlaying ? 'Pause' : 'Play'}
@@ -1243,7 +1243,7 @@ export function VideoPreview({
                 <button
                   type="button"
                   onClick={toggleFullscreen}
-                  className="p-1.5 border border-[#2A2A34] hover:border-[#C6FF34] text-zinc-200 cursor-pointer"
+                  className="p-1.5 rounded-md border border-[#2A2A34] hover:border-[#C6FF34] text-zinc-200 cursor-pointer"
                   title="Exit fullscreen (Esc)"
                 >
                   <Minimize2 className="w-4 h-4" />
@@ -1286,7 +1286,7 @@ export function VideoPreview({
               disabled={totalDuration <= 0.05}
               onClick={() => jumpBySeconds(-3)}
               title="Back 3s"
-              className="p-2 border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white disabled:opacity-35 transition-colors cursor-pointer"
+              className="p-2 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white disabled:opacity-35 transition-colors cursor-pointer"
             >
               <SkipBack className="w-3.5 h-3.5" />
             </button>
@@ -1295,7 +1295,7 @@ export function VideoPreview({
               disabled={totalDuration <= 0.05}
               onClick={() => onPlayingChange(!isPlaying)}
               title="Play / Pause (Space)"
-              className="w-10 h-9 bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black flex items-center justify-center transition-colors cursor-pointer"
+              className="w-10 h-9 rounded-md bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black flex items-center justify-center transition-colors cursor-pointer"
             >
               {isPlaying ? (
                 <Pause className="w-4 h-4 fill-black" />
@@ -1308,7 +1308,7 @@ export function VideoPreview({
               disabled={totalDuration <= 0.05}
               onClick={() => jumpBySeconds(3)}
               title="Forward 3s"
-              className="p-2 border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white disabled:opacity-35 transition-colors cursor-pointer"
+              className="p-2 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white disabled:opacity-35 transition-colors cursor-pointer"
             >
               <SkipForward className="w-3.5 h-3.5" />
             </button>
@@ -1316,7 +1316,7 @@ export function VideoPreview({
               type="button"
               onClick={() => setMuted((m) => !m)}
               title={muted ? 'Unmute' : 'Mute'}
-              className="p-2 border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white transition-colors ml-1 cursor-pointer"
+              className="p-2 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 hover:text-white transition-colors ml-1 cursor-pointer"
             >
               {muted ? (
                 <VolumeX className="w-3.5 h-3.5 text-[#7F3AED]" />
@@ -1327,7 +1327,7 @@ export function VideoPreview({
           </div>
 
           <div className="flex items-center gap-1.5">
-            <div className="font-mono-tech text-xs px-2.5 py-1 border border-[#222229] bg-[#0A0A0D]">
+            <div className="font-mono-tech text-xs px-2.5 py-1 rounded-md border border-[#222229] bg-[#0A0A0D]">
               <span className="text-[#C6FF34] font-bold">
                 {formatTime(editedTime)}
               </span>
@@ -1338,7 +1338,7 @@ export function VideoPreview({
               disabled={segments.length === 0}
               onClick={toggleFullscreen}
               title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen preview'}
-              className="p-2 border border-[#222229] bg-[#0A0A0D] hover:border-[#C6FF34] text-zinc-300 hover:text-[#C6FF34] disabled:opacity-35 transition-colors cursor-pointer"
+              className="p-2 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-[#C6FF34] text-zinc-300 hover:text-[#C6FF34] disabled:opacity-35 transition-colors cursor-pointer"
             >
               {isFullscreen ? (
                 <Minimize2 className="w-3.5 h-3.5" />

@@ -91,7 +91,7 @@ export function FontPickerDropdown({
           })
           setQuery('')
         }}
-        className={`w-full bg-[#0A0A0E] border px-2.5 py-1.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+        className={`w-full rounded-md bg-[#0A0A0E] border px-2.5 py-1.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
           open
             ? 'border-[#C6FF34]'
             : 'border-[#2A2A34] hover:border-[#7F3AED]'
@@ -104,7 +104,7 @@ export function FontPickerDropdown({
           {activeFont.name}
         </span>
         <span className="inline-flex items-center gap-1.5 shrink-0">
-          <span className="font-mono-tech text-[8px] uppercase px-1.5 py-0.5 bg-[#181820] text-zinc-400">
+          <span className="rounded font-mono-tech text-[8px] uppercase px-1.5 py-0.5 bg-[#181820] text-zinc-400">
             {activeFont.category}
           </span>
           <ChevronDown
@@ -119,7 +119,7 @@ export function FontPickerDropdown({
         <div
           role="listbox"
           onMouseLeave={() => onHoverFont?.(null)}
-          className="absolute left-0 right-0 top-full mt-1 z-50 bg-[#08080C] border border-[#C6FF34] shadow-2xl flex flex-col overflow-hidden"
+          className="absolute left-0 right-0 top-full mt-1 z-50 rounded-lg bg-[#08080C] border border-[#C6FF34] shadow-2xl flex flex-col overflow-hidden"
         >
           {/* Search bar */}
           <div className="p-2 border-b border-[#222229] bg-black flex items-center gap-1.5">

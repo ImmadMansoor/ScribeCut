@@ -40,7 +40,7 @@ export function MediaBinPanel({
             handleFiles(e.dataTransfer.files)
           }}
           onClick={() => inputRef.current?.click()}
-          className={`border border-dashed px-3 py-4 text-center cursor-pointer transition-colors ${
+          className={`rounded-xl border border-dashed px-3 py-4 text-center cursor-pointer transition-colors ${
             dragging
               ? 'border-[#C6FF34] bg-[#C6FF34]/12'
               : 'border-[#2E2E3A] bg-[#0A0A0E] hover:border-[#C6FF34]'
@@ -57,7 +57,7 @@ export function MediaBinPanel({
               e.target.value = ''
             }}
           />
-          <div className="inline-flex items-center justify-center w-8 h-8 bg-[#C6FF34] text-black mb-2">
+          <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#C6FF34] text-black mb-2">
             <Plus className="w-4 h-4 stroke-[2.8]" />
           </div>
           <div className="font-display font-bold text-xs uppercase tracking-wider text-white">
@@ -87,7 +87,7 @@ export function MediaBinPanel({
             {videoAssets.map((asset) => (
               <div
                 key={asset.id}
-                className="group border border-[#222229] hover:border-[#C6FF34] bg-black overflow-hidden flex flex-col transition-colors"
+                className="group rounded-lg border border-[#222229] hover:border-[#C6FF34] bg-black overflow-hidden flex flex-col transition-colors"
               >
                 <div className="relative aspect-video bg-[#0C0C10] flex items-center justify-center overflow-hidden">
                   {asset.thumbnailUrl ? (
@@ -107,7 +107,7 @@ export function MediaBinPanel({
                     </div>
                   )}
 
-                  <span className="absolute bottom-1 right-1 px-1.5 py-0.5 bg-black/85 font-mono-tech text-[10px] text-white border border-white/15">
+                  <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/85 font-mono-tech text-[10px] text-white border border-white/15">
                     {formatShortTime(asset.duration)}
                   </span>
 
@@ -116,7 +116,7 @@ export function MediaBinPanel({
                     onClick={() => onAddToTimeline(asset.id)}
                     disabled={asset.analyzing || asset.duration <= 0}
                     title="Append clip to timeline"
-                    className="absolute top-1.5 right-1.5 w-6 h-6 bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black flex items-center justify-center transition-colors cursor-pointer"
+                    className="absolute top-1.5 right-1.5 w-6 h-6 rounded-md bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5 stroke-[2.8]" />
                   </button>

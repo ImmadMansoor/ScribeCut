@@ -283,7 +283,7 @@ export function TranscriptEditor({
               onClick={onUndo}
               disabled={!canUndo}
               title="Undo (Ctrl+Z)"
-              className="p-1.5 border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 disabled:opacity-30 transition-colors cursor-pointer"
+              className="p-1.5 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 disabled:opacity-30 transition-colors cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" />
             </button>
@@ -292,7 +292,7 @@ export function TranscriptEditor({
               onClick={onRedo}
               disabled={!canRedo}
               title="Redo (Ctrl+Y)"
-              className="p-1.5 border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 disabled:opacity-30 transition-colors cursor-pointer"
+              className="p-1.5 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-300 disabled:opacity-30 transition-colors cursor-pointer"
             >
               <Redo2 className="w-3.5 h-3.5" />
             </button>
@@ -301,7 +301,7 @@ export function TranscriptEditor({
               onClick={onRestoreAll}
               disabled={stats.deletedWords === 0 && stats.deletedSilences === 0}
               title="Restore all transcript cuts"
-              className="px-2 py-1.5 border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-200 disabled:opacity-30 font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 transition-colors cursor-pointer"
+              className="px-2 py-1.5 rounded-md border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-200 disabled:opacity-30 font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
               Reset
@@ -338,7 +338,7 @@ export function TranscriptEditor({
                 role="tooltip"
                 onMouseEnter={() => setShowModelInfo(true)}
                 onMouseLeave={() => setShowModelInfo(false)}
-                className="absolute left-0 top-5 z-50 w-[308px] max-w-[calc(100vw-2rem)] bg-[#0B0B10] border border-[#2F2F3D] shadow-[0_12px_32px_rgba(0,0,0,0.88)] p-2.5 space-y-2"
+                className="absolute left-0 top-5 z-50 w-[308px] max-w-[calc(100vw-2rem)] rounded-xl bg-[#0B0B10] border border-[#2F2F3D] shadow-[0_12px_32px_rgba(0,0,0,0.88)] p-2.5 space-y-2"
               >
                 <div className="flex items-center justify-between gap-2 border-b border-[#22222B] pb-1.5">
                   <span className="font-mono-tech text-[9px] font-bold uppercase tracking-wider text-[#C6FF34]">
@@ -354,7 +354,7 @@ export function TranscriptEditor({
                     return (
                       <div
                         key={m.id}
-                        className={`px-2 py-1.5 border ${
+                        className={`px-2 py-1.5 rounded-lg border ${
                           isCurrent
                             ? 'border-[#C6FF34]/60 bg-[#C6FF34]/10'
                             : 'border-[#1E1E27] bg-black/50'
@@ -389,7 +389,7 @@ export function TranscriptEditor({
               value={modelId}
               disabled={isBusy}
               onChange={(e) => onModelChange(e.target.value as WhisperModelId)}
-              className="w-full bg-[#0A0A0E] border border-[#2A2A34] px-2 py-1.5 font-mono-tech text-[10px] text-white focus:outline-none focus:border-[#C6FF34]"
+              className="w-full rounded-md bg-[#0A0A0E] border border-[#2A2A34] px-2 py-1.5 font-mono-tech text-[10px] text-white focus:outline-none focus:border-[#C6FF34]"
             >
               {TRANSCRIBER_MODELS.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -407,7 +407,7 @@ export function TranscriptEditor({
               value={computeDevice}
               disabled={isBusy}
               onChange={(e) => onComputeDeviceChange(e.target.value as ComputeDevice)}
-              className="w-full bg-[#0A0A0E] border border-[#2A2A34] px-2 py-1.5 font-mono-tech text-[10px] text-[#C6FF34] focus:outline-none focus:border-[#C6FF34]"
+              className="w-full rounded-md bg-[#0A0A0E] border border-[#2A2A34] px-2 py-1.5 font-mono-tech text-[10px] text-[#C6FF34] focus:outline-none focus:border-[#C6FF34]"
             >
               <option value="wasm">CPU — Stable (Default)</option>
               <option value="webgpu">GPU — WebGPU (Beta)</option>
@@ -531,7 +531,7 @@ export function TranscriptEditor({
             <button
               type="button"
               onClick={onCancelTranscribe}
-              className="px-3 py-1.5 bg-[#7F3AED] hover:bg-rose-600 text-white font-bold text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="px-3 py-1.5 rounded-md bg-[#7F3AED] hover:bg-rose-600 text-white font-bold text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Square className="w-3 h-3 fill-white" />
               Stop
@@ -541,7 +541,7 @@ export function TranscriptEditor({
               type="button"
               disabled={!canTranscribe}
               onClick={onStartTranscribe}
-              className="px-3.5 py-1.5 bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black font-bold text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="px-3.5 py-1.5 rounded-md bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black font-bold text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Cpu className="w-3.5 h-3.5" />
               {transcription.status === 'done' && transcription.assetId === activeAssetId
@@ -554,7 +554,7 @@ export function TranscriptEditor({
             type="button"
             onClick={onRemoveAllSilences}
             disabled={stats.silenceCount === 0}
-            className={`px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wide inline-flex items-center gap-1 transition-colors border disabled:opacity-35 cursor-pointer ${
+            className={`px-2.5 py-1.5 rounded-md text-[11px] font-bold uppercase tracking-wide inline-flex items-center gap-1 transition-colors border disabled:opacity-35 cursor-pointer ${
               allSilencesCut
                 ? 'bg-[#7F3AED] text-white border-[#7F3AED]'
                 : 'bg-[#0D0D12] hover:border-[#7F3AED] text-white border-[#2A2A34]'
@@ -562,7 +562,7 @@ export function TranscriptEditor({
           >
             <VolumeX className="w-3 h-3 text-[#C6FF34]" />
             Silences
-            <span className="font-mono-tech text-[10px] px-1 bg-black/50 text-[#C6FF34]">
+            <span className="rounded font-mono-tech text-[10px] px-1 bg-black/50 text-[#C6FF34]">
               {stats.silenceCount}
             </span>
           </button>
@@ -571,7 +571,7 @@ export function TranscriptEditor({
             type="button"
             onClick={onRemoveAllFillers}
             disabled={stats.fillerCount === 0}
-            className={`px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wide inline-flex items-center gap-1 transition-colors border disabled:opacity-35 cursor-pointer ${
+            className={`px-2.5 py-1.5 rounded-md text-[11px] font-bold uppercase tracking-wide inline-flex items-center gap-1 transition-colors border disabled:opacity-35 cursor-pointer ${
               allFillersCut
                 ? 'bg-[#7F3AED] text-white border-[#7F3AED]'
                 : 'bg-[#0D0D12] hover:border-[#C6FF34] text-white border-[#2A2A34]'
@@ -579,7 +579,7 @@ export function TranscriptEditor({
           >
             <Sparkles className="w-3 h-3 text-[#C6FF34]" />
             Fillers
-            <span className="font-mono-tech text-[10px] px-1 bg-black/50 text-[#C6FF34]">
+            <span className="rounded font-mono-tech text-[10px] px-1 bg-black/50 text-[#C6FF34]">
               {stats.fillerCount}
             </span>
           </button>
@@ -601,7 +601,7 @@ export function TranscriptEditor({
             type="button"
             disabled={!canTranscribe}
             onClick={() => srtInputRef.current?.click()}
-            className="px-2 py-1.5 bg-[#0D0D12] hover:border-white disabled:opacity-35 text-zinc-300 font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 border border-[#2A2A34] transition-colors cursor-pointer"
+            className="px-2 py-1.5 rounded-md bg-[#0D0D12] hover:border-white disabled:opacity-35 text-zinc-300 font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 border border-[#2A2A34] transition-colors cursor-pointer"
           >
             <FileUp className="w-3 h-3" />
             SRT
@@ -633,9 +633,9 @@ export function TranscriptEditor({
                 {transcription.percent}%
               </span>
             </div>
-            <div className="h-1.5 w-full bg-[#16161F] overflow-hidden">
+            <div className="h-1.5 w-full rounded-full bg-[#16161F] overflow-hidden">
               <div
-                className="sc-ai-progress-bar h-full transition-all duration-300"
+                className="sc-ai-progress-bar h-full rounded-full transition-all duration-300"
                 style={{ width: `${Math.max(8, transcription.percent)}%` }}
               />
             </div>
@@ -669,7 +669,7 @@ export function TranscriptEditor({
             className="space-y-4 py-1 select-none"
           >
             {/* Glowing AI Status Header */}
-            <div className="flex items-center justify-between gap-2 px-3 py-2 border border-[#7F3AED]/40 bg-gradient-to-r from-[#7F3AED]/15 via-[#101018] to-[#C6FF34]/10">
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-[#7F3AED]/40 bg-gradient-to-r from-[#7F3AED]/15 via-[#101018] to-[#C6FF34]/10">
               <div className="flex items-center gap-2 min-w-0">
                 <Sparkles className="w-3.5 h-3.5 text-[#C6FF34] animate-pulse shrink-0" />
                 <span className="font-mono-tech text-[10px] font-bold uppercase tracking-wider text-white truncate">
@@ -678,7 +678,7 @@ export function TranscriptEditor({
                     : 'Generating AI Transcript'}
                 </span>
               </div>
-              <span className="font-mono-tech text-[9px] uppercase px-1.5 py-0.5 bg-black/70 border border-[#2C2C38] text-[#C6FF34] shrink-0">
+              <span className="rounded font-mono-tech text-[9px] uppercase px-1.5 py-0.5 bg-black/70 border border-[#2C2C38] text-[#C6FF34] shrink-0">
                 {currentModelMeta.shortTag}
               </span>
             </div>
@@ -697,7 +697,7 @@ export function TranscriptEditor({
                       <div
                         key={segIdx}
                         style={style}
-                        className={`sc-ai-shimmer h-[22px] rounded-[2px] ${
+                        className={`sc-ai-shimmer h-[22px] rounded-md ${
                           seg.kind === 'silence' ? 'sc-ai-shimmer-silence' : ''
                         }`}
                       />
@@ -744,7 +744,7 @@ export function TranscriptEditor({
                           ? 'Silence cut (click to restore)'
                           : 'Click to cut this pause'
                       }
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 font-mono-tech text-[10px] font-semibold transition-all select-none border cursor-pointer ${
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded-md font-mono-tech text-[10px] font-semibold transition-all select-none border cursor-pointer ${
                         token.deleted
                           ? 'bg-[#7F3AED]/20 text-zinc-400 border-[#7F3AED] line-through'
                           : 'bg-amber-500/10 text-amber-200 border-amber-500/40 hover:border-[#C6FF34] hover:text-white'
@@ -789,7 +789,7 @@ export function TranscriptEditor({
                     onToggleDeleteToken(token.id)
                   }}
                   title={`${formatTime(token.start)} • Click to jump • Double-click to fix spelling`}
-                  className={`group relative inline-flex items-center px-1.5 py-0.5 cursor-pointer transition-colors select-none ${
+                  className={`group relative inline-flex items-center px-1.5 py-0.5 rounded-md cursor-pointer transition-colors select-none ${
                     token.deleted
                       ? 'text-zinc-600 line-through decoration-[#7F3AED] decoration-2 bg-[#7F3AED]/10'
                       : isActive

@@ -31,7 +31,7 @@ export function RelinkMediaModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="w-full max-w-lg bg-[#08080C] border-2 border-[#C6FF34] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-lg rounded-xl bg-[#08080C] border-2 border-[#C6FF34] shadow-2xl overflow-hidden">
         <div className="px-4 py-3 border-b border-[#222229] bg-black flex items-center justify-between gap-2">
           <div>
             <div className="font-mono-tech text-[10px] font-bold uppercase text-[#C6FF34]">
@@ -44,7 +44,7 @@ export function RelinkMediaModal({
           <button
             type="button"
             onClick={onCancel}
-            className="p-1.5 border border-[#262632] hover:border-white text-zinc-400 hover:text-white cursor-pointer"
+            className="p-1.5 rounded-md border border-[#262632] hover:border-white text-zinc-400 hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -65,7 +65,7 @@ export function RelinkMediaModal({
               if (dropped.length > 0) onProvideFiles(dropped)
             }}
             onClick={() => inputRef.current?.click()}
-            className="border border-dashed border-[#7F3AED] hover:border-[#C6FF34] bg-black/70 p-4 text-center cursor-pointer transition-colors"
+            className="rounded-lg border border-dashed border-[#7F3AED] hover:border-[#C6FF34] bg-black/70 p-4 text-center cursor-pointer transition-colors"
           >
             <FolderOpen className="w-6 h-6 text-[#C6FF34] mx-auto mb-1.5" />
             <div className="font-mono-tech text-[11px] font-bold uppercase text-white">
@@ -95,7 +95,7 @@ export function RelinkMediaModal({
               return (
                 <div
                   key={m.id}
-                  className={`px-2.5 py-2 border flex items-center justify-between gap-2 ${
+                  className={`px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 ${
                     linked
                       ? 'border-[#C6FF34]/60 bg-[#C6FF34]/8'
                       : 'border-[#24242E] bg-black'
@@ -137,7 +137,7 @@ export function RelinkMediaModal({
           <button
             type="button"
             onClick={onCancel}
-            className="px-3 py-1.5 border border-[#2A2A34] hover:border-white font-mono-tech text-[10px] uppercase text-zinc-300 cursor-pointer"
+            className="px-3 py-1.5 rounded-md border border-[#2A2A34] hover:border-white font-mono-tech text-[10px] uppercase text-zinc-300 cursor-pointer"
           >
             Cancel
           </button>
@@ -145,7 +145,7 @@ export function RelinkMediaModal({
             type="button"
             disabled={!allLinked}
             onClick={onConfirmLoad}
-            className="px-4 py-1.5 bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black font-mono-tech text-[10px] font-bold uppercase cursor-pointer"
+            className="px-4 py-1.5 rounded-md bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black font-mono-tech text-[10px] font-bold uppercase cursor-pointer"
           >
             Open Project ({linkedCount}/{manifests.length})
           </button>

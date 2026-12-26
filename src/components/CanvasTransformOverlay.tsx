@@ -235,42 +235,66 @@ export function CanvasTransformOverlay({
           {/* 4 Corner Handles */}
           <div
             onPointerDown={(e) => startCropDrag(e, 'nw')}
-            className="absolute -left-2 -top-2 w-4 h-4 bg-[#C6FF34] border-2 border-black cursor-nwse-resize"
+            className="absolute -left-2 -top-2 w-4 h-4 rounded-sm bg-[#C6FF34] border-2 border-black cursor-nwse-resize shadow"
           />
           <div
             onPointerDown={(e) => startCropDrag(e, 'ne')}
-            className="absolute -right-2 -top-2 w-4 h-4 bg-[#C6FF34] border-2 border-black cursor-nesw-resize"
+            className="absolute -right-2 -top-2 w-4 h-4 rounded-sm bg-[#C6FF34] border-2 border-black cursor-nesw-resize shadow"
           />
           <div
             onPointerDown={(e) => startCropDrag(e, 'sw')}
-            className="absolute -left-2 -bottom-2 w-4 h-4 bg-[#C6FF34] border-2 border-black cursor-nesw-resize"
+            className="absolute -left-2 -bottom-2 w-4 h-4 rounded-sm bg-[#C6FF34] border-2 border-black cursor-nesw-resize shadow"
           />
           <div
             onPointerDown={(e) => startCropDrag(e, 'se')}
-            className="absolute -right-2 -bottom-2 w-4 h-4 bg-[#C6FF34] border-2 border-black cursor-nwse-resize"
+            className="absolute -right-2 -bottom-2 w-4 h-4 rounded-sm bg-[#C6FF34] border-2 border-black cursor-nwse-resize shadow"
           />
 
           {/* 4 Edge Midpoint Handles */}
           <div
             onPointerDown={(e) => startCropDrag(e, 'n')}
-            className="absolute left-1/2 -translate-x-1/2 -top-1.5 w-8 h-2.5 bg-white border border-black cursor-ns-resize"
+            className="absolute left-1/2 -translate-x-1/2 -top-1.5 w-8 h-2.5 rounded-full bg-white border border-black cursor-ns-resize shadow"
           />
           <div
             onPointerDown={(e) => startCropDrag(e, 's')}
-            className="absolute left-1/2 -translate-x-1/2 -bottom-1.5 w-8 h-2.5 bg-white border border-black cursor-ns-resize"
+            className="absolute left-1/2 -translate-x-1/2 -bottom-1.5 w-8 h-2.5 rounded-full bg-white border border-black cursor-ns-resize shadow"
           />
           <div
             onPointerDown={(e) => startCropDrag(e, 'w')}
-            className="absolute top-1/2 -translate-y-1/2 -left-1.5 w-2.5 h-8 bg-white border border-black cursor-ew-resize"
+            className="absolute top-1/2 -translate-y-1/2 -left-1.5 w-2.5 h-8 rounded-full bg-white border border-black cursor-ew-resize shadow"
           />
           <div
             onPointerDown={(e) => startCropDrag(e, 'e')}
-            className="absolute top-1/2 -translate-y-1/2 -right-1.5 w-2.5 h-8 bg-white border border-black cursor-ew-resize"
+            className="absolute top-1/2 -translate-y-1/2 -right-1.5 w-2.5 h-8 rounded-full bg-white border border-black cursor-ew-resize shadow"
           />
         </div>
 
-        {/* Floating Quick Crop Action Bar */}
-        <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1 px-2 py-1 bg-black/92 border border-[#C6FF34] shadow-2xl max-w-[96%] overflow-x-auto">
+        {/* Always-Visible Top-Right Crop Done + Reset Controls (never clipped on narrow 9:16 portrait videos) */}
+        <div className="absolute top-2 right-2 flex items-center gap-1 z-30">
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateVideoClip(activeClip.id, { crop: createDefaultCrop() })
+            }
+            className="px-2 py-1 rounded-md bg-black/90 border border-[#2F2F3D] hover:border-white text-zinc-200 font-mono-tech text-[9px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer shadow-lg transition-colors"
+            title="Reset Crop"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span className="hidden sm:inline">Reset</span>
+          </button>
+          <button
+            type="button"
+            onClick={onExitMode}
+            className="px-2.5 py-1 rounded-md bg-[#C6FF34] hover:bg-white text-black font-mono-tech text-[9px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer shadow-lg transition-colors"
+            title="Finish cropping (Esc)"
+          >
+            <Check className="w-3 h-3 stroke-[2.5]" />
+            Done
+          </button>
+        </div>
+
+        {/* Floating Quick Crop Aspect Preset Bar (wraps cleanly on portrait videos) */}
+        <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex flex-wrap items-center justify-center gap-1 px-2 py-1 rounded-lg bg-black/92 border border-[#C6FF34]/80 shadow-2xl max-w-[94%]">
           {CROP_ASPECT_PRESETS.slice(0, 5).map((p) => (
             <button
               key={p.id}
@@ -280,34 +304,15 @@ export function CanvasTransformOverlay({
                   crop: applyCropAspectPreset(crop, p.id, vw, vh),
                 })
               }
-              className={`px-1.5 py-0.5 font-mono-tech text-[9px] font-bold uppercase cursor-pointer ${
+              className={`px-1.5 py-0.5 rounded font-mono-tech text-[9px] font-bold uppercase cursor-pointer transition-colors ${
                 crop.aspectLock === p.id
                   ? 'bg-[#7F3AED] text-white'
-                  : 'text-zinc-300 hover:text-white'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/10'
               }`}
             >
               {p.label}
             </button>
           ))}
-          <div className="w-px h-3.5 bg-[#2A2A34] mx-0.5" />
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateVideoClip(activeClip.id, { crop: createDefaultCrop() })
-            }
-            className="p-1 text-zinc-300 hover:text-white cursor-pointer"
-            title="Reset Crop"
-          >
-            <RotateCcw className="w-3 h-3" />
-          </button>
-          <button
-            type="button"
-            onClick={onExitMode}
-            className="px-2 py-0.5 bg-[#C6FF34] text-black font-mono-tech text-[9px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer"
-          >
-            <Check className="w-3 h-3" />
-            Done
-          </button>
         </div>
       </div>
     )
@@ -540,39 +545,53 @@ export function CanvasTransformOverlay({
         <div
           onPointerDown={startScaleDrag}
           title="Drag corner to scale"
-          className="absolute -left-2 -top-2 w-3.5 h-3.5 bg-[#C6FF34] border-2 border-black cursor-nwse-resize"
+          className="absolute -left-2 -top-2 w-3.5 h-3.5 rounded-sm bg-[#C6FF34] border-2 border-black cursor-nwse-resize shadow"
         />
         <div
           onPointerDown={startScaleDrag}
           title="Drag corner to scale"
-          className="absolute -right-2 -top-2 w-3.5 h-3.5 bg-[#C6FF34] border-2 border-black cursor-nesw-resize"
+          className="absolute -right-2 -top-2 w-3.5 h-3.5 rounded-sm bg-[#C6FF34] border-2 border-black cursor-nesw-resize shadow"
         />
         <div
           onPointerDown={startScaleDrag}
           title="Drag corner to scale"
-          className="absolute -left-2 -bottom-2 w-3.5 h-3.5 bg-[#C6FF34] border-2 border-black cursor-nesw-resize"
+          className="absolute -left-2 -bottom-2 w-3.5 h-3.5 rounded-sm bg-[#C6FF34] border-2 border-black cursor-nesw-resize shadow"
         />
         <div
           onPointerDown={startScaleDrag}
           title="Drag corner to scale"
-          className="absolute -right-2 -bottom-2 w-3.5 h-3.5 bg-[#C6FF34] border-2 border-black cursor-nwse-resize"
+          className="absolute -right-2 -bottom-2 w-3.5 h-3.5 rounded-sm bg-[#C6FF34] border-2 border-black cursor-nwse-resize shadow"
         />
       </div>
 
       {/* Live HUD Readout */}
-      <div className="absolute top-2 left-2 px-2 py-0.5 bg-black/85 border border-[#C6FF34] font-mono-tech text-[9px] uppercase text-[#C6FF34] pointer-events-none">
+      <div className="absolute top-2 left-2 max-w-[52%] truncate px-2 py-1 rounded-md bg-black/85 border border-[#C6FF34]/80 font-mono-tech text-[9px] uppercase text-[#C6FF34] pointer-events-none">
         {snapGuide.label ||
-          `TRANSFORM • ${Math.round(resolved.scaleX)}% • ${Math.round(resolved.rotation)}°`}
+          `${Math.round(resolved.scaleX)}% • ${Math.round(resolved.rotation)}°`}
       </div>
 
-      <button
-        type="button"
-        onClick={onExitMode}
-        className="absolute top-2 right-2 px-2 py-0.5 bg-[#C6FF34] text-black font-mono-tech text-[9px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer shadow-lg"
-      >
-        <Check className="w-3 h-3" />
-        Done
-      </button>
+      <div className="absolute top-2 right-2 flex items-center gap-1 z-30">
+        <button
+          type="button"
+          onClick={() =>
+            onUpdateVideoClip(activeClip.id, {
+              transform: createDefaultTransform(),
+            })
+          }
+          title="Reset Transform"
+          className="p-1 rounded-md bg-black/90 border border-[#2F2F3D] hover:border-white text-zinc-200 cursor-pointer shadow-lg transition-colors"
+        >
+          <RotateCcw className="w-3 h-3" />
+        </button>
+        <button
+          type="button"
+          onClick={onExitMode}
+          className="px-2.5 py-1 rounded-md bg-[#C6FF34] hover:bg-white text-black font-mono-tech text-[9px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer shadow-lg transition-colors"
+        >
+          <Check className="w-3 h-3 stroke-[2.5]" />
+          Done
+        </button>
+      </div>
     </div>
   )
 }

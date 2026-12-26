@@ -162,7 +162,7 @@ function CollapsibleSection({
   const [open, setOpen] = useState(defaultOpen)
 
   return (
-    <div className="border border-[#222229] bg-black">
+    <div className="rounded-lg border border-[#222229] bg-black overflow-hidden">
       <div className="px-2.5 py-2 flex items-center justify-between gap-2">
         <button
           type="button"
@@ -190,13 +190,13 @@ function CollapsibleSection({
               onToggle(next)
               if (next) setOpen(true)
             }}
-            className={`w-8 h-4 p-0.5 transition-colors cursor-pointer shrink-0 ${
+            className={`w-8 h-4 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
               enabled ? 'bg-[#C6FF34]' : 'bg-[#27272E]'
             }`}
             title={enabled ? `Disable ${title}` : `Enable ${title}`}
           >
             <div
-              className={`w-3 h-3 transition-transform ${
+              className={`w-3 h-3 rounded-full transition-transform ${
                 enabled ? 'translate-x-4 bg-black' : 'translate-x-0 bg-zinc-400'
               }`}
             />
@@ -511,12 +511,12 @@ export function StyleSidebar({
                       text: e.target.value,
                     })
                   }
-                  className="w-full bg-black border border-[#2A2A34] focus:border-[#C6FF34] px-2 py-1.5 text-xs text-white focus:outline-none resize-none"
+                  className="w-full rounded-md bg-black border border-[#2A2A34] focus:border-[#C6FF34] px-2 py-1.5 text-xs text-white focus:outline-none resize-none"
                   placeholder="Enter overlay text..."
                 />
               </div>
             ) : (
-              <div className="border border-[#222229] bg-black px-2.5 py-2 space-y-2">
+              <div className="rounded-lg border border-[#222229] bg-black px-2.5 py-2 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-mono-tech text-[11px] uppercase font-bold text-white">
                     Burned-In Captions
@@ -526,12 +526,12 @@ export function StyleSidebar({
                     onClick={() =>
                       onCaptionsChange({ ...captions, enabled: !captions.enabled })
                     }
-                    className={`w-9 h-4.5 transition-colors p-0.5 cursor-pointer ${
+                    className={`w-9 h-4.5 rounded-full transition-colors p-0.5 cursor-pointer ${
                       captions.enabled ? 'bg-[#C6FF34]' : 'bg-[#27272e]'
                     }`}
                   >
                     <div
-                      className={`w-3.5 h-3.5 transition-transform ${
+                      className={`w-3.5 h-3.5 rounded-full transition-transform ${
                         captions.enabled
                           ? 'translate-x-4.5 bg-black'
                           : 'translate-x-0 bg-zinc-400'
@@ -601,7 +601,7 @@ export function StyleSidebar({
                           p.id
                         )
                       }}
-                      className={`group sc-hover-card h-12 border flex flex-col items-center justify-center relative overflow-hidden transition-colors cursor-pointer ${
+                      className={`group sc-hover-card h-12 rounded-lg border flex flex-col items-center justify-center relative overflow-hidden transition-colors cursor-pointer ${
                         active
                           ? 'border-[#C6FF34] ring-1 ring-[#C6FF34]'
                           : 'border-[#262630] hover:border-[#C6FF34]'
@@ -707,7 +707,7 @@ export function StyleSidebar({
             >
               {/* Sub-tabs: Word | In | Out | Loop + Clear All */}
               <div className="flex items-center gap-1.5">
-                <div className="flex-1 grid grid-cols-4 border border-[#262630] bg-[#0A0A0E]">
+                <div className="flex-1 grid grid-cols-4 rounded-md overflow-hidden border border-[#262630] bg-[#0A0A0E] p-0.5 gap-0.5">
                   {(
                     [
                       { id: 'word', label: 'Word', activeDot: activeStyle.animation !== 'none' },
@@ -720,7 +720,7 @@ export function StyleSidebar({
                       key={at.id}
                       type="button"
                       onClick={() => setAnimTab(at.id)}
-                      className={`py-1.5 font-mono-tech text-[9px] font-bold uppercase inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                      className={`py-1.5 rounded font-mono-tech text-[9px] font-bold uppercase inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
                         animTab === at.id
                           ? 'bg-[#C6FF34] text-black'
                           : 'text-zinc-400 hover:text-white'
@@ -757,7 +757,7 @@ export function StyleSidebar({
                         },
                       })
                     }}
-                    className="px-2 py-1.5 border border-[#262630] hover:border-rose-400 bg-[#0A0A0E] text-zinc-400 hover:text-rose-300 font-mono-tech text-[9px] uppercase cursor-pointer shrink-0"
+                    className="px-2 py-1.5 rounded-md border border-[#262630] hover:border-rose-400 bg-[#0A0A0E] text-zinc-400 hover:text-rose-300 font-mono-tech text-[9px] uppercase cursor-pointer shrink-0"
                   >
                     Clear
                   </button>
@@ -788,7 +788,7 @@ export function StyleSidebar({
                               active && anim.id !== 'none' ? 'none' : anim.id,
                           })
                         }}
-                        className={`group sc-hover-card p-1.5 border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
+                        className={`group sc-hover-card p-1.5 rounded-md border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
                           active
                             ? 'border-[#C6FF34] bg-[#C6FF34]/12'
                             : 'border-[#222229] hover:border-[#7F3AED]'
@@ -851,7 +851,7 @@ export function StyleSidebar({
                               },
                             })
                           }}
-                          className={`group sc-hover-card p-1.5 border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
+                          className={`group sc-hover-card p-1.5 rounded-md border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
                             active
                               ? 'border-[#C6FF34] bg-[#C6FF34]/12'
                               : 'border-[#222229] hover:border-[#7F3AED]'
@@ -938,7 +938,7 @@ export function StyleSidebar({
                               },
                             })
                           }}
-                          className={`group sc-hover-card p-1.5 border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
+                          className={`group sc-hover-card p-1.5 rounded-md border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
                             active
                               ? 'border-[#C6FF34] bg-[#C6FF34]/12'
                               : 'border-[#222229] hover:border-[#7F3AED]'
@@ -1025,7 +1025,7 @@ export function StyleSidebar({
                               },
                             })
                           }}
-                          className={`group sc-hover-card p-1.5 border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
+                          className={`group sc-hover-card p-1.5 rounded-md border bg-[#0A0A0E] text-center transition-colors cursor-pointer overflow-hidden ${
                             active
                               ? 'border-[#C6FF34] bg-[#C6FF34]/12'
                               : 'border-[#222229] hover:border-[#7F3AED]'
@@ -2508,7 +2508,7 @@ export function StyleSidebar({
 
           return (
           <div className="space-y-3">
-            <div className="border border-[#7F3AED] bg-[#7F3AED]/12 p-3.5">
+            <div className="rounded-lg border border-[#7F3AED] bg-[#7F3AED]/12 p-3.5">
               <div className="font-display text-xs font-bold uppercase text-white mb-1">
                 Local Render • Zero Watermarks
               </div>
@@ -2520,7 +2520,7 @@ export function StyleSidebar({
             </div>
 
             {/* Resolution & Frame Rate Controls */}
-            <div className="border border-[#222229] bg-[#07070A] p-3 space-y-3">
+            <div className="rounded-lg border border-[#222229] bg-[#07070A] p-3 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#C6FF34]">
                   Resolution
@@ -2555,7 +2555,7 @@ export function StyleSidebar({
                           ? `Export at ${preset.label} (${preset.badge})`
                           : `${preset.label} requires a ${preset.shortEdge}p+ source video (current max: ${srcShort}p)`
                       }
-                      className={`px-2 py-1.5 border text-left transition-colors ${
+                      className={`px-2 py-1.5 rounded-md border text-left transition-colors ${
                         isSelected
                           ? 'bg-[#C6FF34] text-black border-[#C6FF34] cursor-pointer'
                           : unlocked
@@ -2583,7 +2583,7 @@ export function StyleSidebar({
                 <span className="font-mono-tech text-[10px] uppercase tracking-wider text-zinc-400">
                   Frame Rate
                 </span>
-                <div className="grid grid-cols-3 border border-[#252530] bg-black">
+                <div className="grid grid-cols-3 rounded-md overflow-hidden border border-[#252530] bg-black p-0.5 gap-0.5">
                   {([24, 30, 60] as ExportFps[]).map((fpsOpt) => (
                     <button
                       key={fpsOpt}
@@ -2595,7 +2595,7 @@ export function StyleSidebar({
                           fps: fpsOpt,
                         })
                       }
-                      className={`px-2.5 py-1 font-mono-tech text-[10px] font-bold transition-colors cursor-pointer ${
+                      className={`px-2.5 py-1 rounded font-mono-tech text-[10px] font-bold transition-colors cursor-pointer ${
                         exportSettings.fps === fpsOpt
                           ? 'bg-[#C6FF34] text-black'
                           : 'text-zinc-400 hover:text-white'
@@ -2608,7 +2608,7 @@ export function StyleSidebar({
               </div>
 
               {/* Exact Output Readout */}
-              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-black border border-[#1E1E28] font-mono-tech text-[10px]">
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-black border border-[#1E1E28] font-mono-tech text-[10px]">
                 <span className="text-zinc-400 uppercase">Output</span>
                 <span className="text-white font-bold">
                   {resolvedDims.width} × {resolvedDims.height}
@@ -2624,7 +2624,7 @@ export function StyleSidebar({
               type="button"
               disabled={exportProgress.active || videoClipCount === 0}
               onClick={onExportMp4}
-              className="w-full py-3 px-4 bg-[#C6FF34] hover:bg-white disabled:opacity-50 text-black font-display font-bold text-sm uppercase tracking-wider inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="w-full py-3 px-4 rounded-lg bg-[#C6FF34] hover:bg-white disabled:opacity-50 text-black font-display font-bold text-sm uppercase tracking-wider inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               {exportProgress.active ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -2643,14 +2643,14 @@ export function StyleSidebar({
             </button>
 
             {exportProgress.active && (
-              <div className="space-y-1.5 bg-black p-3 border border-[#222229]">
+              <div className="space-y-1.5 rounded-lg bg-black p-3 border border-[#222229]">
                 <div className="flex justify-between font-mono-tech text-[11px] text-[#C6FF34]">
                   <span>{exportProgress.stage}</span>
                   <span>{exportProgress.percent}%</span>
                 </div>
-                <div className="h-1.5 w-full bg-[#1C1C22] overflow-hidden">
+                <div className="h-1.5 w-full rounded-full bg-[#1C1C22] overflow-hidden">
                   <div
-                    className="h-full bg-[#C6FF34] transition-all duration-200"
+                    className="h-full rounded-full bg-[#C6FF34] transition-all duration-200"
                     style={{ width: `${Math.max(4, exportProgress.percent)}%` }}
                   />
                 </div>
@@ -2666,7 +2666,7 @@ export function StyleSidebar({
                 type="button"
                 disabled={videoClipCount === 0}
                 onClick={onExportSrt}
-                className="w-full py-2.5 px-3 bg-black hover:border-[#C6FF34] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
+                className="w-full py-2.5 px-3 rounded-lg bg-black hover:border-[#C6FF34] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
                   <Subtitles className="w-4 h-4 text-[#C6FF34]" />
@@ -2679,7 +2679,7 @@ export function StyleSidebar({
                 type="button"
                 disabled={videoClipCount === 0}
                 onClick={onExportVtt}
-                className="w-full py-2.5 px-3 bg-black hover:border-[#22D3EE] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
+                className="w-full py-2.5 px-3 rounded-lg bg-black hover:border-[#22D3EE] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
                   <Subtitles className="w-4 h-4 text-[#22D3EE]" />
@@ -2692,7 +2692,7 @@ export function StyleSidebar({
                 type="button"
                 disabled={videoClipCount === 0}
                 onClick={onExportFcpxml}
-                className="w-full py-2.5 px-3 bg-black hover:border-[#7F3AED] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
+                className="w-full py-2.5 px-3 rounded-lg bg-black hover:border-[#7F3AED] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
                   <FileCode2 className="w-4 h-4 text-[#7F3AED]" />
@@ -2705,7 +2705,7 @@ export function StyleSidebar({
                 type="button"
                 disabled={videoClipCount === 0}
                 onClick={onExportTxt}
-                className="w-full py-2.5 px-3 bg-black hover:border-white disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
+                className="w-full py-2.5 px-3 rounded-lg bg-black hover:border-white disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
                   <FileText className="w-4 h-4 text-white" />
@@ -2724,12 +2724,12 @@ export function StyleSidebar({
                   type="button"
                   disabled={videoClipCount === 0}
                   onClick={onSaveProject}
-                  className="py-2 px-2.5 bg-black hover:border-[#C6FF34] disabled:opacity-40 text-white font-mono-tech text-[10px] font-bold uppercase inline-flex items-center justify-center gap-1.5 border border-[#222229] transition-colors cursor-pointer"
+                  className="py-2 px-2.5 rounded-lg bg-black hover:border-[#C6FF34] disabled:opacity-40 text-white font-mono-tech text-[10px] font-bold uppercase inline-flex items-center justify-center gap-1.5 border border-[#222229] transition-colors cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5 text-[#C6FF34]" />
                   Save Project
                 </button>
-                <label className="py-2 px-2.5 bg-black hover:border-[#7F3AED] text-white font-mono-tech text-[10px] font-bold uppercase inline-flex items-center justify-center gap-1.5 border border-[#222229] transition-colors cursor-pointer">
+                <label className="py-2 px-2.5 rounded-lg bg-black hover:border-[#7F3AED] text-white font-mono-tech text-[10px] font-bold uppercase inline-flex items-center justify-center gap-1.5 border border-[#222229] transition-colors cursor-pointer">
                   <Upload className="w-3.5 h-3.5 text-[#7F3AED]" />
                   Load Project
                   <input

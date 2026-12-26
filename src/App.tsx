@@ -1885,14 +1885,14 @@ export default function App() {
               setIsPlaying(false)
               setInStudio(false)
             }}
-            className="p-2 border border-[#2A2A34] bg-black/70 hover:border-white text-zinc-300 hover:text-white transition-colors cursor-pointer"
+            className="p-2 rounded-md border border-[#2A2A34] bg-black/70 hover:border-white text-zinc-300 hover:text-white transition-colors cursor-pointer"
             title="Back to Home"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
 
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 bg-[#C6FF34] text-black flex items-center justify-center">
+            <div className="w-7 h-7 rounded-md bg-[#C6FF34] text-black flex items-center justify-center">
               <Scissors className="w-4 h-4 stroke-[2.5]" />
             </div>
             <span className="font-display font-bold text-base uppercase tracking-tight text-white">
@@ -1912,7 +1912,7 @@ export default function App() {
             onClick={handleSaveProjectFile}
             disabled={videoClips.length === 0 && audioClips.length === 0}
             title="Save .scribecut project (Ctrl+S)"
-            className="hidden sm:inline-flex items-center gap-1.5 font-mono-tech text-[10px] font-bold uppercase tracking-wider text-zinc-200 hover:text-[#C6FF34] disabled:opacity-35 bg-black/75 border border-[#2A2A34] hover:border-[#C6FF34] px-2.5 py-1.5 transition-colors cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-md font-mono-tech text-[10px] font-bold uppercase tracking-wider text-zinc-200 hover:text-[#C6FF34] disabled:opacity-35 bg-black/75 border border-[#2A2A34] hover:border-[#C6FF34] px-2.5 py-1.5 transition-colors cursor-pointer"
           >
             <Save className="w-3 h-3" />
             Save
@@ -1921,7 +1921,7 @@ export default function App() {
             type="button"
             onClick={() => projectFileInputRef.current?.click()}
             title="Open a .scribecut project file"
-            className="hidden sm:inline-flex items-center gap-1.5 font-mono-tech text-[10px] font-bold uppercase tracking-wider text-zinc-200 hover:text-white bg-black/75 border border-[#2A2A34] hover:border-[#7F3AED] px-2.5 py-1.5 transition-colors cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-md font-mono-tech text-[10px] font-bold uppercase tracking-wider text-zinc-200 hover:text-white bg-black/75 border border-[#2A2A34] hover:border-[#7F3AED] px-2.5 py-1.5 transition-colors cursor-pointer"
           >
             <FolderOpen className="w-3 h-3 text-[#7F3AED]" />
             Open
@@ -1945,20 +1945,20 @@ export default function App() {
                 showToast('Reset workspace panel proportions')
               }}
               title="Reset panel sizes to default proportions"
-              className="hidden lg:inline-flex items-center gap-1.5 font-mono-tech text-[10px] uppercase tracking-wider text-zinc-300 hover:text-[#C6FF34] bg-black/70 border border-[#2A2A34] hover:border-[#C6FF34] px-2.5 py-1 transition-colors cursor-pointer"
+              className="hidden lg:inline-flex items-center gap-1.5 rounded-md font-mono-tech text-[10px] uppercase tracking-wider text-zinc-300 hover:text-[#C6FF34] bg-black/70 border border-[#2A2A34] hover:border-[#C6FF34] px-2.5 py-1 transition-colors cursor-pointer"
             >
               <LayoutPanelLeft className="w-3 h-3" />
               Reset Layout
             </button>
           )}
-          <span className="hidden md:inline-block font-mono-tech text-[10px] uppercase tracking-widest text-zinc-300 bg-black/70 border border-[#2A2A34] px-2.5 py-1">
+          <span className="hidden md:inline-block rounded-md font-mono-tech text-[10px] uppercase tracking-widest text-zinc-300 bg-black/70 border border-[#2A2A34] px-2.5 py-1">
             {computeDevice === 'webgpu' ? 'GPU BETA' : 'CPU STABLE'}
           </span>
           <button
             type="button"
             disabled={exportProgress.active || segments.length === 0}
             onClick={handleExportMp4}
-            className="px-4 py-2 bg-[#C6FF34] hover:bg-white disabled:opacity-50 text-black font-display font-bold text-xs uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="px-4 py-2 rounded-md bg-[#C6FF34] hover:bg-white disabled:opacity-50 text-black font-display font-bold text-xs uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             {exportProgress.active ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2601,7 +2601,7 @@ export default function App() {
 
       {/* High-Contrast Studio Toast */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 bg-[#C6FF34] text-black border-2 border-black font-mono-tech text-xs font-bold uppercase tracking-wide shadow-2xl">
+        <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg bg-[#C6FF34] text-black border-2 border-black font-mono-tech text-xs font-bold uppercase tracking-wide shadow-2xl">
           {toast}
         </div>
       )}
