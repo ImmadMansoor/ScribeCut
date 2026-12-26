@@ -750,7 +750,7 @@ export function MultiTrackTimeline({
                       )}
 
                       {/* Clip Header */}
-                      <div className="relative z-10 px-2 py-0.5 flex items-center justify-between gap-1 bg-black/55">
+                      <div className="relative z-10 pl-2 pr-3 py-0.5 flex items-center justify-between gap-1 bg-black/55">
                         <span className="font-mono-tech text-[10px] font-semibold text-white truncate">
                           {clip.name}
                         </span>
@@ -939,8 +939,8 @@ export function MultiTrackTimeline({
               }}
             >
               {audioClips.length === 0 ? (
-                <div className="absolute inset-y-1.5 left-3 right-3 max-w-md border border-dashed border-[#20202A] bg-[#09090D] flex items-center px-3 font-mono-tech text-[10px] uppercase tracking-wider text-zinc-600 pointer-events-none">
-                  Audio Track — Add MP3 / WAV music or voiceovers from the Audio tab
+                <div className="absolute inset-y-1.5 left-3 right-3 max-w-md border border-dashed border-[#20202A] bg-[#09090D] flex items-center px-3 font-mono-tech text-[10px] uppercase tracking-wider text-zinc-600 pointer-events-none truncate">
+                  Audio Track — Add MP3 / WAV from Audio tab
                 </div>
               ) : (
                 audioClips.map((clip) => {

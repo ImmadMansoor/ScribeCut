@@ -27,7 +27,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { resolveEffectiveCaptionStyle } from '../engine/captionRenderer'
 import { getBlendModeMeta } from '../engine/blendModes'
 import { getAllFontOptions } from '../engine/fontManager'
@@ -252,6 +252,7 @@ export function StyleSidebar({
   onExportFcpxml,
   onExportTxt,
 }: StyleSidebarProps) {
+  const bodyScrollRef = useRef<HTMLDivElement>(null)
   const [userTab, setUserTab] = useState<{
     tab: 'captions' | 'transform' | 'color' | 'cuts' | 'export'
     nonce: number
@@ -265,6 +266,13 @@ export function StyleSidebar({
   const setTab = (
     next: 'captions' | 'transform' | 'color' | 'cuts' | 'export'
   ) => setUserTab({ tab: next, nonce: Date.now() })
+
+  // Always reset Inspector scroll to top when switching tabs
+  useEffect(() => {
+    if (bodyScrollRef.current) {
+      bodyScrollRef.current.scrollTop = 0
+    }
+  }, [tab])
   const [animTab, setAnimTab] = useState<'word' | 'in' | 'out' | 'loop'>('word')
   const [presetNameDraft, setPresetNameDraft] = useState('')
   const [showSavePreset, setShowSavePreset] = useState(false)
@@ -462,7 +470,7 @@ export function StyleSidebar({
       </div>
 
       {/* Tab Body */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3">
+      <div ref={bodyScrollRef} className="flex-1 overflow-y-auto p-3 space-y-3 select-none">
         {tab === 'captions' && (
           <>
             {/* Context Banner: Text Overlay vs Auto Captions */}

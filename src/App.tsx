@@ -712,12 +712,12 @@ export default function App() {
   }, [terminateWorker, showToast])
 
   const runWhisperTranscription = useCallback(
-    (
+    function runWhisper(
       assetId: string,
       selectedModel: WhisperModelId,
       selectedDevice: ComputeDevice,
       gpuFallbackReason?: string
-    ) => {
+    ) {
       const asset = assetsRef.current[assetId]
       if (!asset?.analysis) {
         showToast('Audio not ready for transcription yet.')
@@ -764,7 +764,7 @@ export default function App() {
           if (resolvedDevice === 'webgpu') {
             showToast('WebGPU timed out — falling back to CPU (WASM)')
             setComputeDevice('wasm')
-            runWhisperTranscription(assetId, selectedModel, 'wasm', 'WebGPU worker timed out')
+            runWhisper(assetId, selectedModel, 'wasm', 'WebGPU worker timed out')
             return
           }
           setTranscription({
@@ -783,7 +783,7 @@ export default function App() {
         if (resolvedDevice === 'webgpu') {
           showToast('WebGPU failed — switching automatically to CPU (WASM)')
           setComputeDevice('wasm')
-          runWhisperTranscription(
+          runWhisper(
             assetId,
             selectedModel,
             'wasm',

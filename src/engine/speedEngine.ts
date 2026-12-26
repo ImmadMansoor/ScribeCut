@@ -66,7 +66,7 @@ export const SPEED_RAMP_PRESETS: SpeedRampPresetMeta[] = [
   },
   {
     id: 'smooth-slow-mo',
-    name: 'Smooth Slow-Mo',
+    name: 'Slow-Mo',
     description: 'Gradual slow down & ramp back up',
     points: [
       { t: 0, speed: 1.2 },

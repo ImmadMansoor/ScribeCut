@@ -459,17 +459,23 @@ export function VideoPreview({
     startAudioTrackNodesFrom(editedTimeRef.current)
 
     const pos = editedToProjectPosition(editedTimeRef.current, segments)
-    if (pos.assetId && pos.segment) {
+    if (pos.assetId && pos.segment && !pos.segment.reverse) {
       const v = videoPoolRef.current.get(pos.assetId)
       if (v) {
         v.muted = muted || pos.segment.muted
         v.volume = Math.max(0, Math.min(1, pos.segment.volume))
+        v.playbackRate = Math.max(0.15, Math.min(8, pos.instantSpeed))
+        if ('preservesPitch' in v) {
+          v.preservesPitch = pos.segment.preservePitch
+        }
         if (Math.abs(v.currentTime - pos.sourceTime) > 0.08) {
           v.currentTime = pos.sourceTime
         }
         playingAssetIdRef.current = pos.assetId
         v.play().catch(() => {})
       }
+    } else if (pos.segment?.reverse) {
+      pauseAllVideos()
     }
   }, [
     isPlaying,
@@ -528,15 +534,60 @@ export function VideoPreview({
           if (seg.reverse) {
             // Reverse playback steps cleanly via wall-clock and seeks backward
             if (activeVideo && !activeVideo.paused) activeVideo.pause()
+            playingAssetIdRef.current = null
             const dt = Math.min(0.06, (now - (lastWallClockRef.current || now)) / 1000)
-            currentEd = Math.min(totalDuration, currentEd + dt)
+            const nextEd = Math.min(totalDuration, currentEd + dt)
+            if (nextEd >= totalDuration - 0.005) {
+              pauseAllVideos()
+              stopAllAudioTrackNodes()
+              editedTimeRef.current = totalDuration
+              lastReportedTimeRef.current = totalDuration
+              setEditedTime(totalDuration)
+              onPlayingChangeRef.current(false)
+              rafId = requestAnimationFrame(tick)
+              return
+            }
+            // Capture outgoing tail frame if crossing a reverse clip boundary into a transition
+            const nextPos = editedToProjectPosition(nextEd, segments)
+            if (
+              activeVideo &&
+              nextPos.clipId &&
+              nextPos.clipId !== seg.clipId
+            ) {
+              const nextClip = videoClipsById.get(nextPos.clipId)
+              if (nextClip?.transitionIn && nextClip.transitionIn.id !== 'none') {
+                if (!transOutCanvasRef.current) {
+                  transOutCanvasRef.current = document.createElement('canvas')
+                }
+                const tc = transOutCanvasRef.current
+                tc.width = previewDims.width
+                tc.height = previewDims.height
+                const tctx = tc.getContext('2d')
+                const prevClip = videoClipsById.get(seg.clipId) ?? null
+                if (tctx) {
+                  const prevStart = videoClipRanges.get(seg.clipId)?.editedStart ?? 0
+                  renderVideoLayerToCanvas(
+                    tctx,
+                    activeVideo,
+                    seg,
+                    framing,
+                    currentEd,
+                    prevClip,
+                    Math.max(0, currentEd - prevStart),
+                    lutsById,
+                    colorCompareMode
+                  )
+                  transOutCapturedForClipRef.current = nextPos.clipId
+                }
+              }
+            }
+            currentEd = nextEd
             editedTimeRef.current = currentEd
-            const revPos = editedToProjectPosition(currentEd, segments)
-            if (activeVideo && revPos.assetId === seg.assetId) {
-              if (Math.abs(activeVideo.currentTime - revPos.sourceTime) > 0.015) {
+            if (activeVideo && nextPos.assetId === seg.assetId) {
+              if (Math.abs(activeVideo.currentTime - nextPos.sourceTime) > 0.015) {
                 activeVideo.currentTime = Math.max(
                   0,
-                  Math.min(activeVideo.duration || revPos.sourceTime, revPos.sourceTime)
+                  Math.min(activeVideo.duration || nextPos.sourceTime, nextPos.sourceTime)
                 )
               }
             }

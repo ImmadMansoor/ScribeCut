@@ -373,10 +373,12 @@ export function RgbCurvesEditor({ curves, onChange }: RgbCurvesEditorProps) {
           ))}
         </svg>
 
-        <div className="w-full flex items-center justify-between px-1 pt-1 font-mono-tech text-[8px] uppercase text-zinc-500">
-          <span>Shadows</span>
-          <span>Click curve to add • Double-click point to delete</span>
-          <span>Highlights</span>
+        <div className="w-full flex items-center justify-between gap-1 px-1 pt-1 font-mono-tech text-[8px] uppercase text-zinc-500">
+          <span className="shrink-0">Shadows</span>
+          <span className="truncate text-center text-zinc-600">
+            Click add • Dbl-click del
+          </span>
+          <span className="shrink-0">Highlights</span>
         </div>
       </div>
 

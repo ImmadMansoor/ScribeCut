@@ -185,7 +185,7 @@ export const COLOR_GRADE_PRESETS: ColorGradePreset[] = [
   {
     id: 'cinematic-teal',
     name: 'Cinema Teal',
-    tagline: 'Teal shadows, warm skin',
+    tagline: 'Teal & warm skin',
     swatchGradient: 'linear-gradient(135deg, #0E4D64 0%, #E07A38 100%)',
     build: () =>
       createDefaultColorGrade({
@@ -198,7 +198,7 @@ export const COLOR_GRADE_PRESETS: ColorGradePreset[] = [
   {
     id: 'kodak-film',
     name: 'Kodak 2383',
-    tagline: '35mm print emulation',
+    tagline: '35mm film print',
     swatchGradient: 'linear-gradient(135deg, #1E293B 0%, #D97706 100%)',
     build: () =>
       createDefaultColorGrade({
@@ -211,7 +211,7 @@ export const COLOR_GRADE_PRESETS: ColorGradePreset[] = [
   {
     id: 'crisp-creator',
     name: 'Crisp Studio',
-    tagline: 'Clean punchy YouTube look',
+    tagline: 'Punchy studio',
     swatchGradient: 'linear-gradient(135deg, #111827 0%, #38BDF8 100%)',
     build: () =>
       createDefaultColorGrade({
@@ -230,7 +230,7 @@ export const COLOR_GRADE_PRESETS: ColorGradePreset[] = [
   {
     id: 'golden-warm',
     name: 'Golden Hour',
-    tagline: 'Warm sunset glow',
+    tagline: 'Warm sunset',
     swatchGradient: 'linear-gradient(135deg, #7C2D12 0%, #FBBF24 100%)',
     build: () =>
       createDefaultColorGrade({
@@ -243,7 +243,7 @@ export const COLOR_GRADE_PRESETS: ColorGradePreset[] = [
   {
     id: 'moody-noir',
     name: 'Moody Noir',
-    tagline: 'High-contrast B&W',
+    tagline: 'Contrast B&W',
     swatchGradient: 'linear-gradient(135deg, #09090B 0%, #D4D4D8 100%)',
     build: () =>
       createDefaultColorGrade({
@@ -256,7 +256,7 @@ export const COLOR_GRADE_PRESETS: ColorGradePreset[] = [
   {
     id: 'cyber-neon',
     name: 'Cyber Neon',
-    tagline: 'Electric magenta & blue',
+    tagline: 'Neon magenta',
     swatchGradient: 'linear-gradient(135deg, #4C1D95 0%, #EC4899 100%)',
     build: () =>
       createDefaultColorGrade({
@@ -269,7 +269,7 @@ export const COLOR_GRADE_PRESETS: ColorGradePreset[] = [
   {
     id: 'vintage-matte',
     name: 'Vintage Matte',
-    tagline: 'Lifted faded film blacks',
+    tagline: 'Faded matte',
     swatchGradient: 'linear-gradient(135deg, #44403C 0%, #A8A29E 100%)',
     build: () =>
       createDefaultColorGrade({
@@ -282,7 +282,7 @@ export const COLOR_GRADE_PRESETS: ColorGradePreset[] = [
   {
     id: 'vivid-pop',
     name: 'Vivid Shorts',
-    tagline: 'High-retention Reels pop',
+    tagline: 'Reels color pop',
     swatchGradient: 'linear-gradient(135deg, #059669 0%, #C6FF34 100%)',
     build: () =>
       createDefaultColorGrade({
