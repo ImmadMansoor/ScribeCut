@@ -1,8 +1,14 @@
 import {
+  AlertTriangle,
   Check,
+  Copy,
   Cpu,
+  Download,
+  EyeOff,
   FileUp,
+  HelpCircle,
   Loader2,
+  Play,
   Redo2,
   RotateCcw,
   Scissors,
@@ -12,17 +18,28 @@ import {
   Undo2,
   VolumeX,
 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { downloadBlob } from '../engine/exporters'
+import {
+  buildWindowsGpuHelperScript,
+  probeWebGpuAdapter,
+  WINDOWS_GPU_POWERSHELL_SNIPPET,
+} from '../engine/gpuDiagnostics'
 import { formatTime } from '../engine/timeline'
 import type {
   ComputeDevice,
   EditStats,
+  GpuAdapterInfo,
+  MediaAsset,
   TranscriptionProgress,
   TranscriptToken,
   WhisperModelId,
 } from '../types/editor'
 
 interface TranscriptEditorProps {
+  videoAssets: MediaAsset[]
+  activeAssetId: string | null
+  onSelectActiveAsset: (assetId: string) => void
   tokens: TranscriptToken[]
   stats: EditStats
   currentSourceTime: number
@@ -36,7 +53,9 @@ interface TranscriptEditorProps {
   onCancelTranscribe: () => void
   onImportSrt: (file: File) => void
   onSelectToken: (token: TranscriptToken) => void
+  onPreviewToken: (token: TranscriptToken) => void
   onToggleDeleteToken: (id: string) => void
+  onIgnoreTokenHighlight: (id: string) => void
   onEditWordText: (id: string, newText: string) => void
   onRemoveAllSilences: () => void
   onRemoveAllFillers: () => void
@@ -48,6 +67,9 @@ interface TranscriptEditorProps {
 }
 
 export function TranscriptEditor({
+  videoAssets,
+  activeAssetId,
+  onSelectActiveAsset,
   tokens,
   stats,
   currentSourceTime,
@@ -61,7 +83,9 @@ export function TranscriptEditor({
   onCancelTranscribe,
   onImportSrt,
   onSelectToken,
+  onPreviewToken,
   onToggleDeleteToken,
+  onIgnoreTokenHighlight,
   onEditWordText,
   onRemoveAllSilences,
   onRemoveAllFillers,
@@ -74,6 +98,21 @@ export function TranscriptEditor({
   const srtInputRef = useRef<HTMLInputElement>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editDraft, setEditDraft] = useState('')
+  const [gpuInfo, setGpuInfo] = useState<GpuAdapterInfo | null>(null)
+  const [showGpuGuide, setShowGpuGuide] = useState(false)
+  const [copiedCmd, setCopiedCmd] = useState(false)
+
+  useEffect(() => {
+    if (computeDevice === 'webgpu' || showGpuGuide || transcription.gpuFallbackReason) {
+      let cancelled = false
+      probeWebGpuAdapter().then((info) => {
+        if (!cancelled) setGpuInfo(info)
+      })
+      return () => {
+        cancelled = true
+      }
+    }
+  }, [computeDevice, showGpuGuide, transcription.gpuFallbackReason])
 
   const allSilencesCut =
     stats.silenceCount > 0 && stats.deletedSilences === stats.silenceCount
@@ -83,6 +122,9 @@ export function TranscriptEditor({
   const isBusy =
     transcription.status === 'loading-model' || transcription.status === 'transcribing'
 
+  const activeAsset = videoAssets.find((a) => a.id === activeAssetId) ?? null
+  const canTranscribe = Boolean(activeAsset?.analysis)
+
   const commitEdit = () => {
     if (editingId && editDraft.trim()) {
       onEditWordText(editingId, editDraft.trim())
@@ -90,21 +132,50 @@ export function TranscriptEditor({
     setEditingId(null)
   }
 
+  const handleDownloadGpuHelper = () => {
+    const script = buildWindowsGpuHelperScript()
+    downloadBlob(
+      new Blob([script], { type: 'text/plain;charset=utf-8' }),
+      'scribecut-windows-gpu-helper.bat'
+    )
+  }
+
+  const handleCopyGpuCommand = () => {
+    navigator.clipboard?.writeText(WINDOWS_GPU_POWERSHELL_SNIPPET).catch(() => {})
+    setCopiedCmd(true)
+    setTimeout(() => setCopiedCmd(false), 2000)
+  }
+
+  const gpuGuideVisible = showGpuGuide || Boolean(transcription.gpuFallbackReason)
+
   return (
-    <div className="flex flex-col h-full bg-[#060608] overflow-hidden">
-      {/* Sharp Module Header */}
-      <div className="px-4 py-3 border-b border-[#222229] bg-black space-y-3">
+    <div className="flex-1 min-h-0 flex flex-col bg-[#060608] overflow-hidden">
+      {/* Compact Controls Header */}
+      <div className="px-3.5 py-3 border-b border-[#222229] bg-black space-y-2.5">
+        {/* Top Row: Clip selector + Undo/Redo/Reset */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <span className="font-mono-tech text-[11px] font-bold text-[#7F3AED]">
-              01
-            </span>
-            <h2 className="font-display font-bold text-sm uppercase tracking-wider text-white">
-              Transcript
-            </h2>
+          <div className="flex items-center gap-2 min-w-0">
+            {videoAssets.length > 1 ? (
+              <select
+                value={activeAssetId ?? ''}
+                onChange={(e) => onSelectActiveAsset(e.target.value)}
+                className="bg-[#0A0A0E] border border-[#2A2A34] px-2 py-1 font-mono-tech text-[10px] text-white max-w-[180px] truncate focus:outline-none focus:border-[#C6FF34]"
+                title="Choose which video clip's transcript to edit"
+              >
+                {videoAssets.map((a, idx) => (
+                  <option key={a.id} value={a.id}>
+                    Clip {idx + 1}: {a.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="font-mono-tech text-[11px] uppercase tracking-wider text-zinc-300 truncate max-w-[180px]">
+                {activeAsset ? activeAsset.name : 'No Video Selected'}
+              </span>
+            )}
             {stats.savedSeconds > 0.1 && (
-              <span className="font-mono-tech text-[11px] font-bold px-2 py-0.5 bg-[#C6FF34] text-black">
-                -{stats.savedSeconds.toFixed(1)}s ({Math.round(stats.savedPercent)}%)
+              <span className="font-mono-tech text-[10px] font-bold px-1.5 py-0.5 bg-[#C6FF34] text-black shrink-0">
+                -{stats.savedSeconds.toFixed(1)}s
               </span>
             )}
           </div>
@@ -132,8 +203,8 @@ export function TranscriptEditor({
               type="button"
               onClick={onRestoreAll}
               disabled={stats.deletedWords === 0 && stats.deletedSilences === 0}
-              title="Restore all cuts"
-              className="px-2.5 py-1.5 border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-200 disabled:opacity-30 font-mono-tech text-[11px] uppercase inline-flex items-center gap-1 transition-colors cursor-pointer"
+              title="Restore all transcript cuts"
+              className="px-2 py-1.5 border border-[#222229] bg-[#0A0A0D] hover:border-white text-zinc-200 disabled:opacity-30 font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
               Reset
@@ -141,21 +212,197 @@ export function TranscriptEditor({
           </div>
         </div>
 
-        {/* 1-Click Magic Cuts Row */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Clean Model & Compute Dropdowns */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          <label className="space-y-1">
+            <span className="block font-mono-tech text-[9px] uppercase tracking-widest text-zinc-400">
+              Whisper Model
+            </span>
+            <select
+              value={modelId}
+              disabled={isBusy}
+              onChange={(e) => onModelChange(e.target.value as WhisperModelId)}
+              className="w-full bg-[#0A0A0E] border border-[#2A2A34] px-2 py-1.5 font-mono-tech text-[10px] text-white focus:outline-none focus:border-[#C6FF34]"
+            >
+              <option value="onnx-community/whisper-base.en_timestamped">
+                Whisper Base — Fast (73 MB)
+              </option>
+              <option value="onnx-community/whisper-small.en_timestamped">
+                Whisper Small — Studio (238 MB)
+              </option>
+              <option value="onnx-community/whisper-base_timestamped">
+                Whisper Base — Multilingual (73 MB)
+              </option>
+              <option value="onnx-community/whisper-small_timestamped">
+                Whisper Small — Multilingual (238 MB)
+              </option>
+            </select>
+          </label>
+
+          <label className="space-y-1">
+            <span className="block font-mono-tech text-[9px] uppercase tracking-widest text-zinc-400">
+              Compute Engine
+            </span>
+            <select
+              value={computeDevice}
+              disabled={isBusy}
+              onChange={(e) => onComputeDeviceChange(e.target.value as ComputeDevice)}
+              className="w-full bg-[#0A0A0E] border border-[#2A2A34] px-2 py-1.5 font-mono-tech text-[10px] text-[#C6FF34] focus:outline-none focus:border-[#C6FF34]"
+            >
+              <option value="wasm">CPU — Stable (Default)</option>
+              <option value="webgpu">GPU — WebGPU (Beta)</option>
+            </select>
+          </label>
+        </div>
+
+        {/* GPU Beta Notice */}
+        {computeDevice === 'webgpu' && (
+          <div className="border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-1.5 text-[11px] text-amber-200 leading-snug">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong>GPU (WebGPU) is in Beta.</strong> If your browser or laptop
+                  Hybrid Mode drops the GPU, ScribeCut will automatically fall back to{' '}
+                  <strong>CPU</strong>.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGpuGuide((v) => !v)}
+                className="font-mono-tech text-[10px] uppercase text-[#C6FF34] hover:underline inline-flex items-center gap-1 shrink-0 cursor-pointer"
+              >
+                <HelpCircle className="w-3 h-3" />
+                {showGpuGuide ? 'Hide' : 'Setup'}
+              </button>
+            </div>
+
+            {gpuInfo && (
+              <div className="font-mono-tech text-[10px] text-zinc-300 flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    gpuInfo.available
+                      ? gpuInfo.isIntegratedLikely
+                        ? 'bg-amber-400'
+                        : 'bg-[#C6FF34]'
+                      : 'bg-rose-500'
+                  }`}
+                />
+                <span>
+                  Detected:{' '}
+                  <strong className="text-white">{gpuInfo.description}</strong>
+                </span>
+                {gpuInfo.isIntegratedLikely && (
+                  <span className="text-amber-300">
+                    (Integrated GPU — switch browser to dGPU in Windows Settings for max
+                    speed)
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* GPU Diagnostics & Setup Helper (auto-opens on GPU failure/fallback or click) */}
+        {gpuGuideVisible && (
+          <div className="border border-[#7F3AED] bg-[#7F3AED]/10 p-2.5 space-y-2 text-[11px] text-zinc-200">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-display font-bold text-xs uppercase text-white">
+                GPU Connection Checklist
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowGpuGuide(false)}
+                className="font-mono-tech text-[10px] text-zinc-400 hover:text-white cursor-pointer"
+              >
+                CLOSE
+              </button>
+            </div>
+
+            {transcription.gpuFallbackReason && (
+              <div className="font-mono-tech text-[10px] text-amber-300 bg-black/60 border border-amber-500/30 px-2 py-1">
+                GPU failed ({transcription.gpuFallbackReason}) — fell back safely to CPU.
+              </div>
+            )}
+
+            <ol className="list-decimal list-inside space-y-1 text-[11px] text-zinc-300 leading-snug">
+              <li>
+                In Chrome/Edge open{' '}
+                <code className="text-[#C6FF34]">chrome://settings/system</code> and enable{' '}
+                <strong>Use graphics acceleration when available</strong>.
+              </li>
+              <li>
+                Open <strong>Windows Settings → System → Display → Graphics</strong> and
+                set your browser to <strong>High Performance GPU</strong>.
+              </li>
+              <li>
+                On <strong>Lenovo / Asus laptops</strong> with Hybrid Mode: browsers
+                cannot toggle firmware MUX switches directly — switch to{' '}
+                <strong>dGPU / Performance Mode</strong> inside{' '}
+                <strong>Lenovo Vantage</strong> or <strong>Armoury Crate</strong> if your
+                dedicated GPU still isn&apos;t detected.
+              </li>
+            </ol>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleDownloadGpuHelper}
+                className="px-2.5 py-1 bg-[#C6FF34] hover:bg-white text-black font-mono-tech text-[10px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Download className="w-3 h-3" />
+                Windows GPU Helper (.bat)
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyGpuCommand}
+                className="px-2.5 py-1 border border-[#2E2E3A] bg-black hover:border-white text-zinc-200 font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 cursor-pointer"
+              >
+                {copiedCmd ? <Check className="w-3 h-3 text-[#C6FF34]" /> : <Copy className="w-3 h-3" />}
+                {copiedCmd ? 'Copied!' : 'Copy Settings Cmd'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Primary Transcribe + Quick Clean Row */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {isBusy ? (
+            <button
+              type="button"
+              onClick={onCancelTranscribe}
+              className="px-3 py-1.5 bg-[#7F3AED] hover:bg-rose-600 text-white font-bold text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Square className="w-3 h-3 fill-white" />
+              Stop
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!canTranscribe}
+              onClick={onStartTranscribe}
+              className="px-3.5 py-1.5 bg-[#C6FF34] hover:bg-white disabled:opacity-40 text-black font-bold text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Cpu className="w-3.5 h-3.5" />
+              {transcription.status === 'done' && transcription.assetId === activeAssetId
+                ? 'Re-Transcribe'
+                : 'Transcribe AI'}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onRemoveAllSilences}
             disabled={stats.silenceCount === 0}
-            className={`px-3 py-1.5 text-xs font-bold uppercase tracking-wide inline-flex items-center gap-1.5 transition-colors border disabled:opacity-35 cursor-pointer ${
+            className={`px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wide inline-flex items-center gap-1 transition-colors border disabled:opacity-35 cursor-pointer ${
               allSilencesCut
                 ? 'bg-[#7F3AED] text-white border-[#7F3AED]'
                 : 'bg-[#0D0D12] hover:border-[#7F3AED] text-white border-[#2A2A34]'
             }`}
           >
-            <VolumeX className="w-3.5 h-3.5 text-[#C6FF34]" />
-            {allSilencesCut ? 'Silences Cut' : 'Cut Silences'}
-            <span className="font-mono-tech text-[10px] px-1.5 bg-black/50 text-[#C6FF34]">
+            <VolumeX className="w-3 h-3 text-[#C6FF34]" />
+            Silences
+            <span className="font-mono-tech text-[10px] px-1 bg-black/50 text-[#C6FF34]">
               {stats.silenceCount}
             </span>
           </button>
@@ -164,15 +411,15 @@ export function TranscriptEditor({
             type="button"
             onClick={onRemoveAllFillers}
             disabled={stats.fillerCount === 0}
-            className={`px-3 py-1.5 text-xs font-bold uppercase tracking-wide inline-flex items-center gap-1.5 transition-colors border disabled:opacity-35 cursor-pointer ${
+            className={`px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wide inline-flex items-center gap-1 transition-colors border disabled:opacity-35 cursor-pointer ${
               allFillersCut
                 ? 'bg-[#7F3AED] text-white border-[#7F3AED]'
                 : 'bg-[#0D0D12] hover:border-[#C6FF34] text-white border-[#2A2A34]'
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5 text-[#C6FF34]" />
-            {allFillersCut ? 'Fillers Cut' : 'Cut "Um / Uh"'}
-            <span className="font-mono-tech text-[10px] px-1.5 bg-black/50 text-[#C6FF34]">
+            <Sparkles className="w-3 h-3 text-[#C6FF34]" />
+            Fillers
+            <span className="font-mono-tech text-[10px] px-1 bg-black/50 text-[#C6FF34]">
               {stats.fillerCount}
             </span>
           </button>
@@ -192,82 +439,19 @@ export function TranscriptEditor({
           />
           <button
             type="button"
+            disabled={!canTranscribe}
             onClick={() => srtInputRef.current?.click()}
-            className="px-2.5 py-1.5 bg-[#0D0D12] hover:border-white text-zinc-300 font-mono-tech text-[11px] uppercase inline-flex items-center gap-1.5 border border-[#2A2A34] transition-colors cursor-pointer"
+            className="px-2 py-1.5 bg-[#0D0D12] hover:border-white disabled:opacity-35 text-zinc-300 font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 border border-[#2A2A34] transition-colors cursor-pointer"
           >
-            <FileUp className="w-3.5 h-3.5" />
+            <FileUp className="w-3 h-3" />
             SRT
           </button>
         </div>
 
-        {/* Offline Whisper Engine Bar with Model + GPU/CPU Switcher */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-[#1A1A20]">
-          <select
-            value={modelId}
-            disabled={isBusy}
-            onChange={(e) => onModelChange(e.target.value as WhisperModelId)}
-            className="bg-black border border-[#2A2A34] px-2 py-1.5 font-mono-tech text-[10px] text-white focus:outline-none focus:border-[#C6FF34]"
-          >
-            <option value="onnx-community/whisper-base.en_timestamped">
-              WHISPER-BASE.EN (BALANCED • 73MB)
-            </option>
-            <option value="onnx-community/whisper-small.en_timestamped">
-              WHISPER-SMALL.EN (STUDIO • 238MB)
-            </option>
-            <option value="onnx-community/whisper-base_timestamped">
-              WHISPER-BASE (99 LANGS • 73MB)
-            </option>
-            <option value="onnx-community/whisper-small_timestamped">
-              WHISPER-SMALL (99 LANGS • 238MB)
-            </option>
-            <option value="onnx-community/whisper-tiny.en_timestamped">
-              WHISPER-TINY.EN (FAST • 39MB)
-            </option>
-          </select>
-
-          <select
-            value={computeDevice}
-            disabled={isBusy}
-            onChange={(e) => onComputeDeviceChange(e.target.value as ComputeDevice)}
-            title="Choose GPU (WebGPU) or CPU (WASM)"
-            className="bg-black border border-[#2A2A34] px-2 py-1.5 font-mono-tech text-[10px] text-[#C6FF34] focus:outline-none focus:border-[#C6FF34]"
-          >
-            <option value="wasm">CPU (WASM • STABLE)</option>
-            <option value="webgpu">GPU (WEBGPU • BETA)</option>
-          </select>
-
-          {isBusy ? (
-            <button
-              type="button"
-              onClick={onCancelTranscribe}
-              className="px-3 py-1.5 bg-[#7F3AED] hover:bg-rose-600 text-white font-bold text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Square className="w-3 h-3 fill-white" />
-              Stop
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onStartTranscribe}
-              className="px-3.5 py-1.5 bg-[#C6FF34] hover:bg-white text-black font-bold text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Cpu className="w-3.5 h-3.5" />
-              {transcription.status === 'done' ? 'Re-Transcribe' : 'Transcribe AI'}
-            </button>
-          )}
-
-          {transcription.device && transcription.status === 'done' && (
-            <span className="font-mono-tech text-[10px] uppercase text-[#C6FF34] inline-flex items-center gap-1 border border-[#C6FF34]/35 px-2 py-0.5 bg-[#C6FF34]/10">
-              <Check className="w-3 h-3" />
-              {transcription.device}
-            </span>
-          )}
-        </div>
-
-        {/* Live Progress */}
+        {/* Compact Progress (ONLY visible while actively running) */}
         {isBusy && (
-          <div className="space-y-1.5 pt-1">
-            <div className="flex items-center justify-between font-mono-tech text-[11px] text-[#C6FF34] gap-2">
+          <div className="space-y-1 pt-0.5">
+            <div className="flex items-center justify-between font-mono-tech text-[10px] text-[#C6FF34] gap-2">
               <span className="inline-flex items-center gap-1.5 truncate">
                 <Loader2 className="w-3 h-3 animate-spin shrink-0" />
                 <span className="truncate">{transcription.message}</span>
@@ -284,27 +468,39 @@ export function TranscriptEditor({
         )}
 
         {transcription.status === 'error' && (
-          <div className="font-mono-tech text-xs text-white bg-[#7F3AED]/20 border border-[#7F3AED] px-3 py-2">
-            ERROR: {transcription.message}. Try switching device to{' '}
-            <strong>CPU (WASM)</strong> and clicking Transcribe AI.
+          <div className="font-mono-tech text-[11px] text-white bg-[#7F3AED]/20 border border-[#7F3AED] px-2.5 py-1.5">
+            ERROR: {transcription.message}
           </div>
         )}
       </div>
 
       {/* Document Word Flow */}
-      <div className="flex-1 overflow-y-auto p-5 bg-[#060608]">
-        {tokens.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center text-zinc-500 py-12">
-            <Scissors className="w-8 h-8 mb-3 text-[#7F3AED]" />
-            <p className="font-display text-sm uppercase text-white">
+      <div className="flex-1 overflow-y-auto p-4 bg-[#060608]">
+        {!activeAsset ? (
+          <div className="h-full flex flex-col items-center justify-center text-center text-zinc-500 py-10">
+            <Scissors className="w-7 h-7 mb-2.5 text-[#7F3AED]" />
+            <p className="font-display text-xs uppercase text-white">
+              Add a Video First
+            </p>
+            <p className="text-xs text-zinc-400 mt-1 max-w-[230px]">
+              Import a video in the Media tab, then come here to transcribe and cut
+              filler words or silences in one click.
+            </p>
+          </div>
+        ) : tokens.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center text-center text-zinc-500 py-10">
+            <Scissors className="w-7 h-7 mb-2.5 text-[#7F3AED]" />
+            <p className="font-display text-xs uppercase text-white">
               Ready to Transcribe
             </p>
-            <p className="text-xs text-zinc-400 mt-1 max-w-xs">
-              Click Transcribe AI above to turn speech into editable words.
+            <p className="text-xs text-zinc-400 mt-1 max-w-[240px]">
+              Choose your Whisper model above and click{' '}
+              <strong className="text-white">Transcribe AI</strong> to turn speech into
+              clickable words &amp; highlighted filler zones.
             </p>
           </div>
         ) : (
-          <div className="flex flex-wrap items-baseline gap-x-1 gap-y-2.5 leading-relaxed text-[16px]">
+          <div className="flex flex-wrap items-baseline gap-x-1 gap-y-2.5 leading-relaxed text-[15px]">
             {tokens.map((token) => {
               const isActive =
                 !token.deleted &&
@@ -314,24 +510,25 @@ export function TranscriptEditor({
 
               if (token.kind === 'silence') {
                 return (
-                  <button
-                    key={token.id}
-                    type="button"
-                    onClick={() => onToggleDeleteToken(token.id)}
-                    title={
-                      token.deleted
-                        ? 'Silence cut (click to restore)'
-                        : 'Click to cut this pause'
-                    }
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 font-mono-tech text-[11px] font-semibold transition-all select-none border cursor-pointer ${
-                      token.deleted
-                        ? 'bg-[#7F3AED]/20 text-zinc-400 border-[#7F3AED] line-through'
-                        : 'bg-black text-zinc-300 border-[#2E2E38] hover:border-[#7F3AED] hover:text-white'
-                    }`}
-                  >
-                    <VolumeX className="w-3 h-3 text-[#7F3AED]" />
-                    {token.text}
-                  </button>
+                  <span key={token.id} className="group relative inline-flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => onToggleDeleteToken(token.id)}
+                      title={
+                        token.deleted
+                          ? 'Silence cut (click to restore)'
+                          : 'Click to cut this pause'
+                      }
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 font-mono-tech text-[10px] font-semibold transition-all select-none border cursor-pointer ${
+                        token.deleted
+                          ? 'bg-[#7F3AED]/20 text-zinc-400 border-[#7F3AED] line-through'
+                          : 'bg-amber-500/10 text-amber-200 border-amber-500/40 hover:border-[#C6FF34] hover:text-white'
+                      }`}
+                    >
+                      <VolumeX className="w-3 h-3 text-amber-400" />
+                      {token.text}
+                    </button>
+                  </span>
                 )
               }
 
@@ -347,10 +544,12 @@ export function TranscriptEditor({
                       if (e.key === 'Enter') commitEdit()
                       if (e.key === 'Escape') setEditingId(null)
                     }}
-                    className="px-2 py-0.5 bg-black border-2 border-[#C6FF34] text-white text-[15px] w-32 focus:outline-none"
+                    className="px-2 py-0.5 bg-black border-2 border-[#C6FF34] text-white text-[14px] w-32 focus:outline-none"
                   />
                 )
               }
+
+              const showFillerHighlight = token.isFiller && !token.ignored
 
               return (
                 <span
@@ -364,7 +563,7 @@ export function TranscriptEditor({
                     e.preventDefault()
                     onToggleDeleteToken(token.id)
                   }}
-                  title={`${formatTime(token.start)} • Click to jump • Right-click or Delete/X to cut • Double-click to fix spelling`}
+                  title={`${formatTime(token.start)} • Click to jump • Double-click to fix spelling`}
                   className={`group relative inline-flex items-center px-1.5 py-0.5 cursor-pointer transition-colors select-none ${
                     token.deleted
                       ? 'text-zinc-600 line-through decoration-[#7F3AED] decoration-2 bg-[#7F3AED]/10'
@@ -372,24 +571,50 @@ export function TranscriptEditor({
                         ? 'bg-[#C6FF34] text-black font-bold'
                         : isSelected
                           ? 'bg-[#1A1A22] text-white ring-1 ring-[#C6FF34]'
-                          : token.isFiller
-                            ? 'text-[#C6FF34] border-b-2 border-[#7F3AED] bg-[#7F3AED]/15 hover:bg-[#7F3AED]/30'
+                          : showFillerHighlight
+                            ? 'text-[#C6FF34] border-b-2 border-[#7F3AED] bg-[#7F3AED]/20 hover:bg-[#7F3AED]/35'
                             : 'text-white hover:bg-[#18181F]'
                   }`}
                 >
                   {token.text}
-                  {isSelected && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onToggleDeleteToken(token.id)
-                      }}
-                      title={token.deleted ? 'Restore word' : 'Cut word'}
-                      className="ml-1.5 p-0.5 bg-black hover:bg-[#7F3AED] text-white border border-[#2E2E38]"
+
+                  {/* Quick Hover / Selected Actions for highlighted filler words or selected word */}
+                  {(isSelected || (showFillerHighlight && !token.deleted)) && (
+                    <span
+                      onClick={(e) => e.stopPropagation()}
+                      className={`${
+                        isSelected
+                          ? 'inline-flex'
+                          : 'hidden group-hover:inline-flex'
+                      } items-center gap-0.5 ml-1.5 bg-black border border-[#2E2E38] p-0.5`}
                     >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => onPreviewToken(token)}
+                        title="Preview this word"
+                        className="p-0.5 hover:bg-[#24242E] text-zinc-200 cursor-pointer"
+                      >
+                        <Play className="w-2.5 h-2.5 fill-current" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onToggleDeleteToken(token.id)}
+                        title={token.deleted ? 'Restore word' : 'Delete / cut word'}
+                        className="p-0.5 hover:bg-rose-600 text-white cursor-pointer"
+                      >
+                        <Trash2 className="w-2.5 h-2.5" />
+                      </button>
+                      {showFillerHighlight && !token.deleted && (
+                        <button
+                          type="button"
+                          onClick={() => onIgnoreTokenHighlight(token.id)}
+                          title="Keep word & dismiss highlight"
+                          className="p-0.5 hover:bg-[#24242E] text-zinc-400 hover:text-white cursor-pointer"
+                        >
+                          <EyeOff className="w-2.5 h-2.5" />
+                        </button>
+                      )}
+                    </span>
                   )}
                 </span>
               )
@@ -399,14 +624,14 @@ export function TranscriptEditor({
       </div>
 
       {/* Footer Spec Bar */}
-      <div className="px-4 py-2 border-t border-[#222229] bg-black font-mono-tech text-[10px] uppercase tracking-wider text-zinc-500 flex flex-wrap items-center justify-between gap-2">
+      <div className="px-3.5 py-2 border-t border-[#222229] bg-black font-mono-tech text-[10px] uppercase tracking-wider text-zinc-500 flex flex-wrap items-center justify-between gap-2">
         <span>
           <strong className="text-white">CLICK</strong> SEEK &bull;{' '}
-          <strong className="text-white">DEL / X</strong> CUT &bull;{' '}
+          <strong className="text-white">DEL</strong> CUT &bull;{' '}
           <strong className="text-white">DBL-CLICK</strong> EDIT
         </span>
         <span className="text-[#C6FF34]">
-          {stats.totalWords - stats.deletedWords}/{stats.totalWords} WORDS KEPT
+          {stats.totalWords - stats.deletedWords}/{stats.totalWords} WORDS
         </span>
       </div>
     </div>

@@ -7,18 +7,23 @@ import {
   QUALITY_HIGH,
 } from 'mediabunny'
 import type {
+  AudioClip,
   CaptionSettings,
   ExportProgress,
   FramingSettings,
   KeptSegment,
+  MediaAsset,
+  ProjectSegment,
   TranscriptToken,
 } from '../types/editor'
 import {
   buildCaptionGroups,
   getOutputDimensions,
   renderCompositeFrame,
+  type CaptionGroup,
 } from './captionRenderer'
-import { editedToSourceTime, sourceToEditedTime } from './timeline'
+import { editedToProjectPosition, getProjectDuration } from './multiTrack'
+import { sourceToEditedTime } from './timeline'
 
 export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)
@@ -133,51 +138,112 @@ ${clipNodes}
 }
 
 /**
- * Builds a single contiguous Web Audio AudioBuffer of only the kept segments,
- * applying 12ms micro-fades at every cut boundary to prevent audio clicks/pops.
+ * Builds a single stereo AudioBuffer mixing all multi-clip video audio segments
+ * (with 12ms cut micro-fades) plus all layered AudioClip tracks (with volume + fade-in/out).
  */
-function buildStitchedAudioBuffer(
-  sourceBuffer: AudioBuffer,
-  segments: KeptSegment[]
+function buildMixedProjectAudioBuffer(
+  segments: ProjectSegment[],
+  audioClips: AudioClip[],
+  assetsById: Record<string, MediaAsset>,
+  totalDuration: number
 ): AudioBuffer {
-  const sampleRate = sourceBuffer.sampleRate
-  const numChannels = Math.min(2, sourceBuffer.numberOfChannels)
+  const sampleRate = 48000
+  const numChannels = 2
+  const totalFrames = Math.max(1, Math.ceil(totalDuration * sampleRate))
   const fadeSamples = Math.min(Math.floor(sampleRate * 0.012), 512)
-
-  let totalFrames = 0
-  const slices = segments.map((seg) => {
-    const startSample = Math.max(0, Math.floor(seg.start * sampleRate))
-    const endSample = Math.min(sourceBuffer.length, Math.floor(seg.end * sampleRate))
-    const len = Math.max(0, endSample - startSample)
-    totalFrames += len
-    return { startSample, len }
-  })
 
   const outBuffer = new AudioBuffer({
     numberOfChannels: numChannels,
-    length: Math.max(1, totalFrames),
+    length: totalFrames,
     sampleRate,
   })
+  const dstL = outBuffer.getChannelData(0)
+  const dstR = outBuffer.getChannelData(1)
 
-  for (let ch = 0; ch < numChannels; ch++) {
-    const src = sourceBuffer.getChannelData(ch)
-    const dst = outBuffer.getChannelData(ch)
-    let writeOffset = 0
+  // 1. Mix video clip segments (resampling linearly if source sampleRate differs)
+  for (const seg of segments) {
+    if (seg.muted || seg.volume <= 0.001) continue
+    const asset = assetsById[seg.assetId]
+    const srcBuf = asset?.analysis?.audioBuffer
+    if (!srcBuf) continue
 
-    for (const slice of slices) {
-      if (slice.len <= 0) continue
-      const fade = Math.min(fadeSamples, Math.floor(slice.len / 4))
-      for (let i = 0; i < slice.len; i++) {
-        let sample = src[slice.startSample + i]
-        if (i < fade) {
-          sample *= i / fade
-        } else if (i >= slice.len - fade) {
-          sample *= (slice.len - 1 - i) / fade
-        }
-        dst[writeOffset + i] = sample
+    const srcRate = srcBuf.sampleRate
+    const srcL = srcBuf.getChannelData(0)
+    const srcR =
+      srcBuf.numberOfChannels > 1 ? srcBuf.getChannelData(1) : srcBuf.getChannelData(0)
+
+    const outStart = Math.max(0, Math.floor(seg.editedStart * sampleRate))
+    const outEnd = Math.min(totalFrames, Math.ceil(seg.editedEnd * sampleRate))
+    const len = outEnd - outStart
+    if (len <= 0) continue
+
+    const fade = Math.min(fadeSamples, Math.floor(len / 4))
+    const vol = Math.max(0, Math.min(1.5, seg.volume))
+
+    for (let i = 0; i < len; i++) {
+      const srcTime = seg.start + i / sampleRate
+      const srcIdx = Math.min(srcBuf.length - 1, Math.max(0, Math.floor(srcTime * srcRate)))
+
+      let env = vol
+      if (fade > 0 && i < fade) {
+        env *= i / fade
+      } else if (fade > 0 && i >= len - fade) {
+        env *= (len - 1 - i) / fade
       }
-      writeOffset += slice.len
+
+      dstL[outStart + i] += srcL[srcIdx] * env
+      dstR[outStart + i] += srcR[srcIdx] * env
     }
+  }
+
+  // 2. Mix independent Audio Track clips (music / voiceover / SFX)
+  for (const clip of audioClips) {
+    if (clip.muted || clip.volume <= 0.001) continue
+    const asset = assetsById[clip.assetId]
+    const srcBuf = asset?.analysis?.audioBuffer
+    if (!srcBuf) continue
+
+    const clipDur = Math.max(0, clip.sourceEnd - clip.sourceStart)
+    if (clipDur <= 0.02) continue
+
+    const srcRate = srcBuf.sampleRate
+    const srcL = srcBuf.getChannelData(0)
+    const srcR =
+      srcBuf.numberOfChannels > 1 ? srcBuf.getChannelData(1) : srcBuf.getChannelData(0)
+
+    const outStart = Math.max(0, Math.floor(clip.timelineStart * sampleRate))
+    const outEnd = Math.min(
+      totalFrames,
+      Math.ceil((clip.timelineStart + clipDur) * sampleRate)
+    )
+    const len = outEnd - outStart
+    if (len <= 0) continue
+
+    const fadeInSamples = Math.min(Math.floor(clip.fadeIn * sampleRate), Math.floor(len * 0.45))
+    const fadeOutSamples = Math.min(Math.floor(clip.fadeOut * sampleRate), Math.floor(len * 0.45))
+    const vol = Math.max(0, Math.min(1.5, clip.volume))
+
+    for (let i = 0; i < len; i++) {
+      const srcTime = clip.sourceStart + i / sampleRate
+      const srcIdx = Math.min(srcBuf.length - 1, Math.max(0, Math.floor(srcTime * srcRate)))
+
+      let env = vol
+      if (fadeInSamples > 0 && i < fadeInSamples) {
+        env *= i / fadeInSamples
+      }
+      if (fadeOutSamples > 0 && i >= len - fadeOutSamples) {
+        env *= (len - 1 - i) / fadeOutSamples
+      }
+
+      dstL[outStart + i] += srcL[srcIdx] * env
+      dstR[outStart + i] += srcR[srcIdx] * env
+    }
+  }
+
+  // 3. Soft-limit combined mix so layered music + speech never digitally clips
+  for (let i = 0; i < totalFrames; i++) {
+    if (Math.abs(dstL[i]) > 0.95) dstL[i] = Math.tanh(dstL[i])
+    if (Math.abs(dstR[i]) > 0.95) dstR[i] = Math.tanh(dstR[i])
   }
 
   return outBuffer
@@ -198,15 +264,31 @@ function seekVideo(video: HTMLVideoElement, time: number): Promise<void> {
   })
 }
 
+async function loadVideoElement(url: string): Promise<HTMLVideoElement> {
+  const video = document.createElement('video')
+  video.src = url
+  video.muted = true
+  video.playsInline = true
+  video.preload = 'auto'
+
+  await new Promise<void>((resolve, reject) => {
+    video.onloadeddata = () => resolve()
+    video.onerror = () => reject(new Error('Failed to load video asset for export.'))
+    video.load()
+  })
+
+  return video
+}
+
 /**
  * Exports a crisp, frame-accurate H.264 + AAC .MP4 completely locally in the browser
- * powered by Mediabunny (https://github.com/Vanilagy/mediabunny) + WebCodecs.
+ * powered by Mediabunny (https://github.com/Vanilagy/mediabunny) + WebCodecs,
+ * supporting multi-clip video timelines + mixed audio/music tracks.
  */
 export async function exportEditedMp4(params: {
-  videoUrl: string
-  audioBuffer: AudioBuffer
-  tokens: TranscriptToken[]
-  segments: KeptSegment[]
+  assetsById: Record<string, MediaAsset>
+  segments: ProjectSegment[]
+  audioClips: AudioClip[]
   captions: CaptionSettings
   framing: FramingSettings
   baseName: string
@@ -214,10 +296,9 @@ export async function exportEditedMp4(params: {
   onProgress: (progress: ExportProgress) => void
 }): Promise<void> {
   const {
-    videoUrl,
-    audioBuffer,
-    tokens,
+    assetsById,
     segments,
+    audioClips,
     captions,
     framing,
     baseName,
@@ -226,31 +307,41 @@ export async function exportEditedMp4(params: {
   } = params
 
   if (segments.length === 0) {
-    throw new Error('Nothing left to export. Restore at least one word or segment.')
+    throw new Error('Add at least one video clip to the timeline before exporting.')
   }
 
-  const totalEditedDuration = segments[segments.length - 1].editedEnd
+  const totalEditedDuration = getProjectDuration(segments, audioClips)
   if (totalEditedDuration <= 0.05) {
-    throw new Error('Edited video is too short to export.')
+    throw new Error('Edited timeline is too short to export.')
   }
 
   onProgress({ active: true, stage: 'Preparing Mediabunny MP4 engine...', percent: 3 })
 
-  const video = document.createElement('video')
-  video.src = videoUrl
-  video.muted = true
-  video.playsInline = true
-  video.preload = 'auto'
+  // Load each unique video asset once
+  const videoEls = new Map<string, HTMLVideoElement>()
+  const captionGroupsByAsset = new Map<string, CaptionGroup[]>()
 
-  await new Promise<void>((resolve, reject) => {
-    video.onloadeddata = () => resolve()
-    video.onerror = () => reject(new Error('Failed to load video for export.'))
-    video.load()
-  })
+  for (const seg of segments) {
+    if (!videoEls.has(seg.assetId)) {
+      const asset = assetsById[seg.assetId]
+      if (!asset) continue
+      const vid = await loadVideoElement(asset.url)
+      videoEls.set(seg.assetId, vid)
+      captionGroupsByAsset.set(
+        seg.assetId,
+        buildCaptionGroups(asset.tokens, captions.wordsPerLine)
+      )
+    }
+  }
+
+  const firstVideo = videoEls.get(segments[0].assetId)
+  if (!firstVideo) {
+    throw new Error('Could not initialize primary video asset for export.')
+  }
 
   const { width, height } = getOutputDimensions(
-    video.videoWidth,
-    video.videoHeight,
+    firstVideo.videoWidth,
+    firstVideo.videoHeight,
     framing.aspectRatio,
     1080
   )
@@ -260,8 +351,6 @@ export async function exportEditedMp4(params: {
   canvas.height = height
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Canvas 2D context unavailable.')
-
-  const captionGroups = buildCaptionGroups(tokens, captions.wordsPerLine)
 
   const target = new BufferTarget()
   const output = new Output({
@@ -277,28 +366,52 @@ export async function exportEditedMp4(params: {
 
   const audioSource = new AudioBufferSource({
     codec: 'aac',
-    bitrate: 128_000,
+    bitrate: 160_000,
   })
   output.addAudioTrack(audioSource)
 
   await output.start()
 
-  // 1. Encode cut-smoothed stitched audio buffer via Mediabunny
-  onProgress({ active: true, stage: 'Encoding cut-smoothed audio...', percent: 10 })
-  const stitchedAudio = buildStitchedAudioBuffer(audioBuffer, segments)
-  await audioSource.add(stitchedAudio)
+  // 1. Mix & encode multi-clip + music audio tracks via Mediabunny
+  onProgress({ active: true, stage: 'Mixing video + music audio tracks...', percent: 10 })
+  const mixedAudio = buildMixedProjectAudioBuffer(
+    segments,
+    audioClips,
+    assetsById,
+    totalEditedDuration
+  )
+  await audioSource.add(mixedAudio)
   audioSource.close()
 
-  // 2. Render & encode frames across kept segments via Mediabunny CanvasSource
+  // 2. Render & encode frames across all clips via Mediabunny CanvasSource
   const totalFrames = Math.max(1, Math.ceil(totalEditedDuration * fps))
   const frameDuration = 1 / fps
+  const videoEnd = segments[segments.length - 1].editedEnd
 
   for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
     const editedTime = frameIdx * frameDuration
-    const { sourceTime, segment } = editedToSourceTime(editedTime, segments)
 
-    await seekVideo(video, sourceTime)
-    renderCompositeFrame(ctx, video, sourceTime, segment, captionGroups, captions, framing)
+    if (editedTime <= videoEnd) {
+      const pos = editedToProjectPosition(editedTime, segments)
+      const vid = pos.assetId ? videoEls.get(pos.assetId) : undefined
+      if (vid && pos.segment && pos.assetId) {
+        await seekVideo(vid, pos.sourceTime)
+        const groups = captionGroupsByAsset.get(pos.assetId) ?? []
+        renderCompositeFrame(
+          ctx,
+          vid,
+          pos.sourceTime,
+          pos.segment,
+          groups,
+          captions,
+          framing
+        )
+      }
+    } else {
+      // Tail audio past final video clip renders clean black frames
+      ctx.fillStyle = '#050608'
+      ctx.fillRect(0, 0, width, height)
+    }
 
     await videoSource.add(editedTime, frameDuration, {
       keyFrame: frameIdx % (fps * 2) === 0,

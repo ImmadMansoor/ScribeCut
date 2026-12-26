@@ -1,24 +1,22 @@
-import { ArrowUpRight, Play, Scissors, Upload } from 'lucide-react'
+import { ArrowUpRight, Layers, Scissors, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { LightningBolt } from './EditorialDecor'
 
 interface LandingDropzoneProps {
-  onSelectFile: (file: File) => void
-  onLoadDemo: () => void
-  loadingDemo: boolean
+  onSelectFiles: (files: File[]) => void
+  onNewTimeline: () => void
 }
 
 export function LandingDropzone({
-  onSelectFile,
-  onLoadDemo,
-  loadingDemo,
+  onSelectFiles,
+  onNewTimeline,
 }: LandingDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
 
   const handleFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return
-    onSelectFile(files[0])
+    onSelectFiles(Array.from(files))
   }
 
   return (
@@ -30,12 +28,11 @@ export function LandingDropzone({
           alt=""
           className="w-full h-full object-cover object-center opacity-90 scale-[1.02]"
         />
-        {/* Subtle readability scrim on the left where headline sits, keeping right artwork vivid */}
         <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/45 to-black/25" />
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40" />
       </div>
 
-      {/* Clean Sharp Top Bar (No Ruler, No Colliding Shapes) */}
+      {/* Clean Sharp Top Bar */}
       <header className="relative z-10 w-full border-b border-white/15 bg-black/50 backdrop-blur-md px-6 sm:px-10 h-16 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 bg-[#C6FF34] text-black flex items-center justify-center">
@@ -45,13 +42,13 @@ export function LandingDropzone({
             ScribeCut
           </span>
           <span className="hidden sm:inline-block font-mono-tech text-[11px] uppercase tracking-widest px-2.5 py-0.5 border border-[#7F3AED] text-[#C6FF34] bg-black/70">
-            v1.0 / MIT
+            STUDIO / MIT
           </span>
         </div>
 
         <div className="flex items-center gap-5 font-mono-tech text-[11px] uppercase tracking-wider text-zinc-200">
           <span className="hidden md:inline-block text-zinc-300">
-            WEBGPU + WASM ENGINE
+            MULTI-TRACK + WHISPER AI
           </span>
           <span className="px-2.5 py-1 bg-white text-black font-bold">
             100% OFFLINE
@@ -61,7 +58,7 @@ export function LandingDropzone({
 
       {/* Main Split Editorial Layout */}
       <main className="relative z-10 flex-1 grid grid-cols-1 lg:grid-cols-12 max-w-[1440px] w-full mx-auto px-6 sm:px-10 py-10 lg:py-14 gap-10 items-center">
-        {/* Left Column: Clean Bold Typography + Specs */}
+        {/* Left Column */}
         <div className="lg:col-span-7 flex flex-col justify-between space-y-10">
           <div className="space-y-6">
             <h1 className="font-display font-bold text-4xl sm:text-6xl xl:text-[66px] leading-[0.98] tracking-[-0.02em] text-white uppercase">
@@ -70,12 +67,12 @@ export function LandingDropzone({
             </h1>
 
             <p className="text-zinc-200 text-lg sm:text-xl max-w-xl leading-relaxed font-normal">
-              Drop any talking video to cut awkward silences and filler words in one
-              click, burn bold word-by-word captions, and export clean MP4s locally on
-              your device with zero watermarks.
+              Build multi-clip timelines with music tracks, cut silences and filler
+              words in one click, burn viral word-by-word captions, and export clean
+              MP4s locally with zero watermarks.
             </p>
 
-            {/* Clean Sharp Primary CTA Buttons */}
+            {/* Primary CTAs */}
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
@@ -83,17 +80,16 @@ export function LandingDropzone({
                 className="px-6 py-3.5 bg-[#C6FF34] hover:bg-white text-black font-display font-bold text-sm uppercase tracking-wider inline-flex items-center gap-2.5 transition-colors cursor-pointer"
               >
                 <Upload className="w-4 h-4 stroke-[2.5]" />
-                Open Video File
+                Import Media
               </button>
 
               <button
                 type="button"
-                disabled={loadingDemo}
-                onClick={onLoadDemo}
-                className="px-6 py-3.5 bg-[#7F3AED] hover:bg-[#9354ff] text-white font-display font-bold text-sm uppercase tracking-wider inline-flex items-center gap-2.5 transition-colors disabled:opacity-60 cursor-pointer"
+                onClick={onNewTimeline}
+                className="px-6 py-3.5 bg-[#7F3AED] hover:bg-[#9354ff] text-white font-display font-bold text-sm uppercase tracking-wider inline-flex items-center gap-2.5 transition-colors cursor-pointer"
               >
-                <Play className="w-4 h-4 fill-white" />
-                {loadingDemo ? 'Loading Demo...' : 'Try Sample Video'}
+                <Layers className="w-4 h-4 stroke-[2.2]" />
+                + New Timeline
               </button>
             </div>
           </div>
@@ -101,8 +97,8 @@ export function LandingDropzone({
           {/* Crisp 4-Column Spec Row */}
           <div className="grid grid-cols-2 sm:grid-cols-4 border-t border-white/20 pt-6 gap-6">
             {[
-              { code: '01', label: 'TEXT CUTS', val: 'Delete words to cut video' },
-              { code: '02', label: 'AUTO CLEAN', val: 'Silences & "um / uh"' },
+              { code: '01', label: 'MULTI-CLIP', val: 'Split, trim & layer audio' },
+              { code: '02', label: 'AUTO CLEAN', val: 'Highlight & cut fillers' },
               { code: '03', label: 'CAPTIONS', val: '6 viral word styles' },
               { code: '04', label: 'EXPORTS', val: 'MP4, SRT & Resolve' },
             ].map((spec) => (
@@ -116,9 +112,8 @@ export function LandingDropzone({
           </div>
         </div>
 
-        {/* Right Column: Clean Asymmetric Drop Card + Intersecting White Lightning Bolt */}
+        {/* Right Column: Asymmetric Drop Card */}
         <div className="lg:col-span-5 relative flex flex-col items-center justify-center">
-          {/* Crisp angular white lightning vector intersecting the outer top-right corner */}
           <LightningBolt
             className="pointer-events-none absolute -top-7 right-5 w-14 h-22 z-20 rotate-[12deg]"
             glow
@@ -147,14 +142,13 @@ export function LandingDropzone({
               ref={inputRef}
               type="file"
               accept="video/*,audio/*"
+              multiple
               className="hidden"
               onChange={(e) => handleFiles(e.target.files)}
             />
 
-            {/* Subtle halftone dot texture in bottom-right corner only */}
             <div className="pointer-events-none absolute bottom-0 right-0 w-44 h-44 halftone-corner-lime opacity-70" />
 
-            {/* Clean Square Upload Icon (Zero Overlapping Elements) */}
             <div className="relative z-10 w-14 h-14 border border-[#7F3AED] bg-[#7F3AED]/20 flex items-center justify-center mb-6">
               <Upload className="w-6 h-6 text-[#C6FF34]" />
             </div>
@@ -163,8 +157,8 @@ export function LandingDropzone({
               Drop Media Here
             </div>
             <p className="relative z-10 text-sm text-zinc-300 max-w-xs mb-7">
-              MP4, MOV, WebM, MKV or WAV. Runs locally on your GPU and CPU with zero
-              uploads and zero accounts.
+              Drop one or multiple videos &amp; MP3/WAV audio tracks. Runs 100% locally
+              with zero uploads and zero accounts.
             </p>
 
             <div className="relative z-10 font-mono-tech text-[11px] uppercase tracking-widest text-black bg-[#C6FF34] font-bold inline-flex items-center gap-1.5 px-4 py-2">
@@ -173,7 +167,7 @@ export function LandingDropzone({
           </div>
 
           <div className="relative z-10 w-full max-w-[460px] mt-4 flex items-center justify-between font-mono-tech text-[11px] text-zinc-300">
-            <span>WHISPER + WAVESURFER + WEBCODECS</span>
+            <span>WHISPER + MEDIABUNNY + WEBCODECS</span>
             <span className="text-[#C6FF34] font-bold">$0 / FOREVER</span>
           </div>
         </div>

@@ -4,17 +4,23 @@ import {
   FileText,
   Film,
   Loader2,
+  Music,
   Sliders,
   Sparkles,
   Subtitles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react'
 import { useState } from 'react'
 import { CAPTION_PRESETS } from '../engine/captionRenderer'
+import { formatTime } from '../engine/timeline'
 import type {
+  AudioClip,
   CaptionSettings,
   ExportProgress,
   FramingSettings,
   SilenceSettings,
+  VideoClip,
 } from '../types/editor'
 
 interface StyleSidebarProps {
@@ -22,6 +28,13 @@ interface StyleSidebarProps {
   framing: FramingSettings
   silence: SilenceSettings
   exportProgress: ExportProgress
+  selectedVideoClip: VideoClip | null
+  selectedAudioClip: AudioClip | null
+  totalDuration: number
+  videoClipCount: number
+  audioClipCount: number
+  onUpdateVideoClip: (clipId: string, patch: Partial<VideoClip>) => void
+  onUpdateAudioClip: (clipId: string, patch: Partial<AudioClip>) => void
   onCaptionsChange: (next: CaptionSettings) => void
   onFramingChange: (next: FramingSettings) => void
   onSilenceChange: (next: SilenceSettings) => void
@@ -46,6 +59,13 @@ export function StyleSidebar({
   framing,
   silence,
   exportProgress,
+  selectedVideoClip,
+  selectedAudioClip,
+  totalDuration,
+  videoClipCount,
+  audioClipCount,
+  onUpdateVideoClip,
+  onUpdateAudioClip,
   onCaptionsChange,
   onFramingChange,
   onSilenceChange,
@@ -60,19 +80,24 @@ export function StyleSidebar({
     <div className="flex flex-col h-full bg-[#060608] overflow-hidden">
       {/* Sharp Module Header + Tabs */}
       <div className="border-b border-[#222229] bg-black">
-        <div className="px-4 py-2.5 flex items-center gap-2.5 border-b border-[#18181F]">
-          <span className="font-mono-tech text-[11px] font-bold text-[#7F3AED]">
-            03
+        <div className="px-4 py-2.5 flex items-center justify-between gap-2 border-b border-[#18181F]">
+          <div className="flex items-center gap-2.5">
+            <span className="font-mono-tech text-[11px] font-bold text-[#7F3AED]">
+              03
+            </span>
+            <h2 className="font-display font-bold text-sm uppercase tracking-wider text-white">
+              Inspector
+            </h2>
+          </div>
+          <span className="font-mono-tech text-[10px] text-zinc-500">
+            {videoClipCount}V / {audioClipCount}A
           </span>
-          <h2 className="font-display font-bold text-sm uppercase tracking-wider text-white">
-            Inspector
-          </h2>
         </div>
 
         <div className="grid grid-cols-3">
           {[
             { id: 'captions' as const, label: 'Captions', icon: Sparkles },
-            { id: 'cuts' as const, label: 'Cuts', icon: Sliders },
+            { id: 'cuts' as const, label: 'Clip & Cuts', icon: Sliders },
             { id: 'export' as const, label: 'Export', icon: Download },
           ].map((item) => (
             <button
@@ -92,7 +117,7 @@ export function StyleSidebar({
         </div>
       </div>
 
-      {/* Compact Tab Body so all controls fit cleanly */}
+      {/* Tab Body */}
       <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
         {tab === 'captions' && (
           <>
@@ -263,7 +288,118 @@ export function StyleSidebar({
 
         {tab === 'cuts' && (
           <>
-            <div className="space-y-3.5">
+            {/* Selected Clip Inspector */}
+            {selectedVideoClip ? (
+              <div className="border border-[#2A2A34] bg-black p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Film className="w-3.5 h-3.5 text-[#C6FF34] shrink-0" />
+                    <span className="font-mono-tech text-[10px] font-bold uppercase text-white truncate">
+                      {selectedVideoClip.name}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateVideoClip(selectedVideoClip.id, {
+                        muted: !selectedVideoClip.muted,
+                      })
+                    }
+                    className="p-1 border border-[#2A2A34] hover:border-white text-zinc-300 cursor-pointer"
+                    title={selectedVideoClip.muted ? 'Unmute clip' : 'Mute clip'}
+                  >
+                    {selectedVideoClip.muted ? (
+                      <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5 text-[#C6FF34]" />
+                    )}
+                  </button>
+                </div>
+
+                <div className="font-mono-tech text-[10px] text-zinc-400">
+                  IN {formatTime(selectedVideoClip.sourceStart)} → OUT{' '}
+                  {formatTime(selectedVideoClip.sourceEnd)}
+                </div>
+
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[10px] mb-1">
+                    <span className="text-zinc-300 uppercase">Clip Volume</span>
+                    <span className="text-[#C6FF34]">
+                      {Math.round(selectedVideoClip.volume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1.5}
+                    step={0.05}
+                    value={selectedVideoClip.volume}
+                    onChange={(e) =>
+                      onUpdateVideoClip(selectedVideoClip.id, {
+                        volume: Number(e.target.value),
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+              </div>
+            ) : selectedAudioClip ? (
+              <div className="border border-[#7F3AED] bg-black p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Music className="w-3.5 h-3.5 text-[#7F3AED] shrink-0" />
+                    <span className="font-mono-tech text-[10px] font-bold uppercase text-white truncate">
+                      {selectedAudioClip.name}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateAudioClip(selectedAudioClip.id, {
+                        muted: !selectedAudioClip.muted,
+                      })
+                    }
+                    className="p-1 border border-[#2A2A34] hover:border-white text-zinc-300 cursor-pointer"
+                  >
+                    {selectedAudioClip.muted ? (
+                      <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5 text-[#C6FF34]" />
+                    )}
+                  </button>
+                </div>
+                <div>
+                  <div className="flex justify-between font-mono-tech text-[10px] mb-1">
+                    <span className="text-zinc-300 uppercase">Audio Volume</span>
+                    <span className="text-[#C6FF34]">
+                      {Math.round(selectedAudioClip.volume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1.5}
+                    step={0.05}
+                    value={selectedAudioClip.volume}
+                    onChange={(e) =>
+                      onUpdateAudioClip(selectedAudioClip.id, {
+                        volume: Number(e.target.value),
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="border border-[#1E1E26] bg-black p-3 font-mono-tech text-[10px] text-zinc-400 space-y-1">
+                <div className="text-white font-bold uppercase">Timeline Details</div>
+                <div>DURATION: {formatTime(totalDuration)}</div>
+                <div>ASPECT: {framing.aspectRatio.toUpperCase()}</div>
+                <div>FPS: 30.00</div>
+              </div>
+            )}
+
+            <div className="space-y-3.5 pt-2 border-t border-[#222229]">
               <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#C6FF34]">
                 Silence Detector
               </div>
@@ -401,14 +537,14 @@ export function StyleSidebar({
                 Local Render • Zero Watermarks
               </div>
               <p className="text-[11px] text-zinc-300 leading-relaxed">
-                Encoded locally via WebCodecs (H.264 + AAC) with 12ms audio crossfades at
-                every cut.
+                Encoded locally via Mediabunny (H.264 + AAC) with cut micro-fades and
+                layered audio track mixing.
               </p>
             </div>
 
             <button
               type="button"
-              disabled={exportProgress.active}
+              disabled={exportProgress.active || videoClipCount === 0}
               onClick={onExportMp4}
               className="w-full py-3 px-4 bg-[#C6FF34] hover:bg-white disabled:opacity-50 text-black font-display font-bold text-sm uppercase tracking-wider inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
@@ -442,8 +578,9 @@ export function StyleSidebar({
 
               <button
                 type="button"
+                disabled={videoClipCount === 0}
                 onClick={onExportSrt}
-                className="w-full py-2.5 px-3 bg-black hover:border-[#C6FF34] text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
+                className="w-full py-2.5 px-3 bg-black hover:border-[#C6FF34] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
                   <Subtitles className="w-4 h-4 text-[#C6FF34]" />
@@ -454,8 +591,9 @@ export function StyleSidebar({
 
               <button
                 type="button"
+                disabled={videoClipCount === 0}
                 onClick={onExportFcpxml}
-                className="w-full py-2.5 px-3 bg-black hover:border-[#7F3AED] text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
+                className="w-full py-2.5 px-3 bg-black hover:border-[#7F3AED] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
                   <FileCode2 className="w-4 h-4 text-[#7F3AED]" />
@@ -466,8 +604,9 @@ export function StyleSidebar({
 
               <button
                 type="button"
+                disabled={videoClipCount === 0}
                 onClick={onExportTxt}
-                className="w-full py-2.5 px-3 bg-black hover:border-white text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
+                className="w-full py-2.5 px-3 bg-black hover:border-white disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
                   <FileText className="w-4 h-4 text-white" />

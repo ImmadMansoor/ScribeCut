@@ -1,11 +1,21 @@
-import { ArrowLeft, Film, LayoutPanelLeft, Loader2, Scissors } from 'lucide-react'
+import {
+  ArrowLeft,
+  FileText,
+  Film,
+  LayoutPanelLeft,
+  Loader2,
+  Music,
+  Scissors,
+} from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AudioBinPanel } from './components/AudioBinPanel'
 import { LandingDropzone } from './components/LandingDropzone'
+import { MediaBinPanel } from './components/MediaBinPanel'
+import { MultiTrackTimeline } from './components/MultiTrackTimeline'
 import { ResizeHandle } from './components/ResizeHandle'
 import { StyleSidebar } from './components/StyleSidebar'
 import { TranscriptEditor } from './components/TranscriptEditor'
 import { VideoPreview } from './components/VideoPreview'
-import { WaveformTimeline } from './components/WaveformTimeline'
 import { analyzeMediaAudio, detectSilences } from './engine/audioAnalyzer'
 import {
   exportCleanTranscript,
@@ -13,22 +23,37 @@ import {
   exportEditedSrt,
   exportFcpxml,
 } from './engine/exporters'
+import { inferMediaKind, probeVideoFile } from './engine/mediaLoader'
+import {
+  clipSourceToEditedTime,
+  computeProjectSegments,
+  getProjectDuration,
+  splitAudioClipAtTimelineTime,
+  splitVideoClipAtEditedTime,
+  trimAudioClipEdge,
+  trimVideoClipEdge,
+  type TimelineMarkerHighlight,
+} from './engine/multiTrack'
 import { parseSubtitleFile } from './engine/srtParser'
 import {
   buildTranscriptTokens,
   computeEditStats,
   computeKeptSegments,
-  type RawWordChunk,
 } from './engine/timeline'
 import type {
-  AudioAnalysis,
+  AudioClip,
   CaptionSettings,
   ComputeDevice,
   ExportProgress,
   FramingSettings,
+  MediaAsset,
+  RawWordChunk,
+  SelectedTimelineItem,
   SilenceSettings,
+  StudioLeftTab,
   TranscriptionProgress,
   TranscriptToken,
+  VideoClip,
   WhisperModelId,
 } from './types/editor'
 
@@ -59,21 +84,27 @@ const DEFAULT_SILENCE: SilenceSettings = {
 interface WorkspaceLayout {
   leftPct: number
   rightPct: number
-  waveformHeight: number
+  timelineHeight: number
 }
 
 const DEFAULT_LAYOUT: WorkspaceLayout = {
-  leftPct: 42,
-  rightPct: 25,
-  waveformHeight: 118,
+  leftPct: 36,
+  rightPct: 24,
+  timelineHeight: 196,
 }
 
-const LAYOUT_STORAGE_KEY = 'scribecut.workspaceLayout.v1'
+const LAYOUT_STORAGE_KEY = 'scribecut.workspaceLayout.v2'
 const MIN_LEFT_PCT = 22
 const MIN_CENTER_PCT = 22
 const MIN_RIGHT_PCT = 18
-const MIN_WAVEFORM_PX = 96
-const MAX_WAVEFORM_PX = 280
+const MIN_TIMELINE_PX = 148
+const MAX_TIMELINE_PX = 340
+
+interface HistorySnapshot {
+  videoClips: VideoClip[]
+  audioClips: AudioClip[]
+  tokensByAsset: Record<string, TranscriptToken[]>
+}
 
 function clampLayout(raw: Partial<WorkspaceLayout>): WorkspaceLayout {
   let leftPct =
@@ -84,14 +115,20 @@ function clampLayout(raw: Partial<WorkspaceLayout>): WorkspaceLayout {
     typeof raw.rightPct === 'number' && Number.isFinite(raw.rightPct)
       ? raw.rightPct
       : DEFAULT_LAYOUT.rightPct
-  const waveformHeight =
-    typeof raw.waveformHeight === 'number' && Number.isFinite(raw.waveformHeight)
-      ? Math.max(MIN_WAVEFORM_PX, Math.min(MAX_WAVEFORM_PX, raw.waveformHeight))
-      : DEFAULT_LAYOUT.waveformHeight
+  const timelineHeight =
+    typeof raw.timelineHeight === 'number' && Number.isFinite(raw.timelineHeight)
+      ? Math.max(MIN_TIMELINE_PX, Math.min(MAX_TIMELINE_PX, raw.timelineHeight))
+      : DEFAULT_LAYOUT.timelineHeight
 
-  leftPct = Math.max(MIN_LEFT_PCT, Math.min(100 - MIN_CENTER_PCT - MIN_RIGHT_PCT, leftPct))
-  rightPct = Math.max(MIN_RIGHT_PCT, Math.min(100 - MIN_CENTER_PCT - leftPct, rightPct))
-  return { leftPct, rightPct, waveformHeight }
+  leftPct = Math.max(
+    MIN_LEFT_PCT,
+    Math.min(100 - MIN_CENTER_PCT - MIN_RIGHT_PCT, leftPct)
+  )
+  rightPct = Math.max(
+    MIN_RIGHT_PCT,
+    Math.min(100 - MIN_CENTER_PCT - leftPct, rightPct)
+  )
+  return { leftPct, rightPct, timelineHeight }
 }
 
 function loadSavedLayout(): WorkspaceLayout {
@@ -105,17 +142,23 @@ function loadSavedLayout(): WorkspaceLayout {
 }
 
 export default function App() {
-  const [file, setFile] = useState<File | null>(null)
-  const [videoUrl, setVideoUrl] = useState<string | null>(null)
-  const [analysis, setAnalysis] = useState<AudioAnalysis | null>(null)
-  const [analyzing, setAnalyzing] = useState(false)
-  const [loadingDemo, setLoadingDemo] = useState(false)
+  const [inStudio, setInStudio] = useState(false)
+  const [leftTab, setLeftTab] = useState<StudioLeftTab>('media')
 
-  const [rawWords, setRawWords] = useState<RawWordChunk[]>([])
-  const [tokens, setTokens] = useState<TranscriptToken[]>([])
-  const [undoStack, setUndoStack] = useState<TranscriptToken[][]>([])
-  const [redoStack, setRedoStack] = useState<TranscriptToken[][]>([])
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [assetsById, setAssetsById] = useState<Record<string, MediaAsset>>({})
+  const [assetOrder, setAssetOrder] = useState<string[]>([])
+  const [videoClips, setVideoClips] = useState<VideoClip[]>([])
+  const [audioClips, setAudioClips] = useState<AudioClip[]>([])
+  const [activeTranscriptAssetId, setActiveTranscriptAssetId] = useState<string | null>(
+    null
+  )
+
+  const [selectedTimelineItem, setSelectedTimelineItem] =
+    useState<SelectedTimelineItem | null>(null)
+  const [selectedWordId, setSelectedWordId] = useState<string | null>(null)
+
+  const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([])
+  const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([])
 
   const [captions, setCaptions] = useState<CaptionSettings>(DEFAULT_CAPTIONS)
   const [framing, setFraming] = useState<FramingSettings>(DEFAULT_FRAMING)
@@ -138,9 +181,10 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null)
 
   const [isPlaying, setIsPlaying] = useState(false)
+  const [currentEditedTime, setCurrentEditedTime] = useState(0)
   const [currentSourceTime, setCurrentSourceTime] = useState(0)
   const [seekRequest, setSeekRequest] = useState<{
-    sourceTime: number
+    editedTime: number
     nonce: number
   } | null>(null)
 
@@ -153,6 +197,19 @@ export default function App() {
   const jobIdRef = useRef(0)
   const workspaceColRef = useRef<HTMLDivElement>(null)
   const workspaceRowRef = useRef<HTMLDivElement>(null)
+  const assetsRef = useRef(assetsById)
+  const videoClipsRef = useRef(videoClips)
+  const audioClipsRef = useRef(audioClips)
+
+  useEffect(() => {
+    assetsRef.current = assetsById
+  }, [assetsById])
+  useEffect(() => {
+    videoClipsRef.current = videoClips
+  }, [videoClips])
+  useEffect(() => {
+    audioClipsRef.current = audioClips
+  }, [audioClips])
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1024px)')
@@ -166,45 +223,9 @@ export default function App() {
     try {
       window.localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layout))
     } catch {
-      // Ignore storage quota errors
+      // Ignore storage errors
     }
   }, [layout])
-
-  const handleDragLeftDivider = useCallback((deltaPx: number) => {
-    const rowWidth = workspaceRowRef.current?.clientWidth ?? 0
-    if (rowWidth <= 0) return
-    const deltaPct = (deltaPx / rowWidth) * 100
-    setLayout((prev) => {
-      const maxLeft = 100 - prev.rightPct - MIN_CENTER_PCT
-      const nextLeft = Math.max(MIN_LEFT_PCT, Math.min(maxLeft, prev.leftPct + deltaPct))
-      return { ...prev, leftPct: nextLeft }
-    })
-  }, [])
-
-  const handleDragRightDivider = useCallback((deltaPx: number) => {
-    const rowWidth = workspaceRowRef.current?.clientWidth ?? 0
-    if (rowWidth <= 0) return
-    const deltaPct = (deltaPx / rowWidth) * 100
-    setLayout((prev) => {
-      const maxRight = 100 - prev.leftPct - MIN_CENTER_PCT
-      const nextRight = Math.max(MIN_RIGHT_PCT, Math.min(maxRight, prev.rightPct - deltaPct))
-      return { ...prev, rightPct: nextRight }
-    })
-  }, [])
-
-  const handleDragWaveformDivider = useCallback((deltaPx: number) => {
-    const colHeight = workspaceColRef.current?.clientHeight ?? 800
-    const maxWave = Math.max(MIN_WAVEFORM_PX, Math.min(MAX_WAVEFORM_PX, Math.floor(colHeight * 0.42)))
-    setLayout((prev) => ({
-      ...prev,
-      waveformHeight: Math.max(MIN_WAVEFORM_PX, Math.min(maxWave, prev.waveformHeight - deltaPx)),
-    }))
-  }, [])
-
-  const isCustomLayout =
-    Math.abs(layout.leftPct - DEFAULT_LAYOUT.leftPct) > 0.5 ||
-    Math.abs(layout.rightPct - DEFAULT_LAYOUT.rightPct) > 0.5 ||
-    Math.abs(layout.waveformHeight - DEFAULT_LAYOUT.waveformHeight) > 2
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
@@ -222,47 +243,390 @@ export default function App() {
 
   useEffect(() => {
     return () => {
-      if (videoUrl) URL.revokeObjectURL(videoUrl)
       terminateWorker()
+      Object.values(assetsRef.current).forEach((a) => URL.revokeObjectURL(a.url))
     }
-  }, [videoUrl, terminateWorker])
+  }, [terminateWorker])
 
-  const commitTokens = useCallback(
-    (updater: (prev: TranscriptToken[]) => TranscriptToken[]) => {
-      setTokens((prev) => {
-        const next = updater(prev)
-        setUndoStack((u) => [...u.slice(-29), prev])
-        setRedoStack([])
-        return next
-      })
-    },
-    []
-  )
+  // Snapshot current editable state for Undo/Redo
+  const pushHistory = useCallback(() => {
+    const tokensByAsset: Record<string, TranscriptToken[]> = {}
+    for (const [id, asset] of Object.entries(assetsRef.current)) {
+      tokensByAsset[id] = asset.tokens
+    }
+    const snap: HistorySnapshot = {
+      videoClips: videoClipsRef.current,
+      audioClips: audioClipsRef.current,
+      tokensByAsset,
+    }
+    setUndoStack((u) => [...u.slice(-29), snap])
+    setRedoStack([])
+  }, [])
+
+  const applySnapshot = useCallback((snap: HistorySnapshot) => {
+    setVideoClips(snap.videoClips)
+    setAudioClips(snap.audioClips)
+    setAssetsById((prev) => {
+      const next = { ...prev }
+      for (const [id, toks] of Object.entries(snap.tokensByAsset)) {
+        if (next[id]) {
+          next[id] = { ...next[id], tokens: toks }
+        }
+      }
+      return next
+    })
+  }, [])
 
   const handleUndo = useCallback(() => {
     setUndoStack((u) => {
       if (u.length === 0) return u
-      const previous = u[u.length - 1]
-      setTokens((curr) => {
-        setRedoStack((r) => [...r, curr])
-        return previous
-      })
+      const prevSnap = u[u.length - 1]
+      const currTokens: Record<string, TranscriptToken[]> = {}
+      for (const [id, asset] of Object.entries(assetsRef.current)) {
+        currTokens[id] = asset.tokens
+      }
+      setRedoStack((r) => [
+        ...r,
+        {
+          videoClips: videoClipsRef.current,
+          audioClips: audioClipsRef.current,
+          tokensByAsset: currTokens,
+        },
+      ])
+      applySnapshot(prevSnap)
       return u.slice(0, -1)
     })
-  }, [])
+  }, [applySnapshot])
 
   const handleRedo = useCallback(() => {
     setRedoStack((r) => {
       if (r.length === 0) return r
-      const next = r[r.length - 1]
-      setTokens((curr) => {
-        setUndoStack((u) => [...u, curr])
-        return next
-      })
+      const nextSnap = r[r.length - 1]
+      const currTokens: Record<string, TranscriptToken[]> = {}
+      for (const [id, asset] of Object.entries(assetsRef.current)) {
+        currTokens[id] = asset.tokens
+      }
+      setUndoStack((u) => [
+        ...u,
+        {
+          videoClips: videoClipsRef.current,
+          audioClips: audioClipsRef.current,
+          tokensByAsset: currTokens,
+        },
+      ])
+      applySnapshot(nextSnap)
       return r.slice(0, -1)
+    })
+  }, [applySnapshot])
+
+  // Resize handlers
+  const handleDragLeftDivider = useCallback((deltaPx: number) => {
+    const rowWidth = workspaceRowRef.current?.clientWidth ?? 0
+    if (rowWidth <= 0) return
+    const deltaPct = (deltaPx / rowWidth) * 100
+    setLayout((prev) => {
+      const maxLeft = 100 - prev.rightPct - MIN_CENTER_PCT
+      const nextLeft = Math.max(MIN_LEFT_PCT, Math.min(maxLeft, prev.leftPct + deltaPct))
+      return { ...prev, leftPct: nextLeft }
     })
   }, [])
 
+  const handleDragRightDivider = useCallback((deltaPx: number) => {
+    const rowWidth = workspaceRowRef.current?.clientWidth ?? 0
+    if (rowWidth <= 0) return
+    const deltaPct = (deltaPx / rowWidth) * 100
+    setLayout((prev) => {
+      const maxRight = 100 - prev.leftPct - MIN_CENTER_PCT
+      const nextRight = Math.max(
+        MIN_RIGHT_PCT,
+        Math.min(maxRight, prev.rightPct - deltaPct)
+      )
+      return { ...prev, rightPct: nextRight }
+    })
+  }, [])
+
+  const handleDragTimelineDivider = useCallback((deltaPx: number) => {
+    const colHeight = workspaceColRef.current?.clientHeight ?? 800
+    const maxH = Math.max(
+      MIN_TIMELINE_PX,
+      Math.min(MAX_TIMELINE_PX, Math.floor(colHeight * 0.48))
+    )
+    setLayout((prev) => ({
+      ...prev,
+      timelineHeight: Math.max(
+        MIN_TIMELINE_PX,
+        Math.min(maxH, prev.timelineHeight - deltaPx)
+      ),
+    }))
+  }, [])
+
+  const isCustomLayout =
+    Math.abs(layout.leftPct - DEFAULT_LAYOUT.leftPct) > 0.5 ||
+    Math.abs(layout.rightPct - DEFAULT_LAYOUT.rightPct) > 0.5 ||
+    Math.abs(layout.timelineHeight - DEFAULT_LAYOUT.timelineHeight) > 2
+
+  // Derived lists & unified project segments
+  const videoAssets = useMemo(
+    () =>
+      assetOrder
+        .map((id) => assetsById[id])
+        .filter((a): a is MediaAsset => Boolean(a && a.kind === 'video')),
+    [assetOrder, assetsById]
+  )
+
+  const audioAssets = useMemo(
+    () =>
+      assetOrder
+        .map((id) => assetsById[id])
+        .filter((a): a is MediaAsset => Boolean(a && a.kind === 'audio')),
+    [assetOrder, assetsById]
+  )
+
+  const segments = useMemo(
+    () => computeProjectSegments(videoClips, assetsById),
+    [videoClips, assetsById]
+  )
+
+  const totalDuration = useMemo(
+    () => getProjectDuration(segments, audioClips),
+    [segments, audioClips]
+  )
+
+  // Ensure activeTranscriptAssetId stays valid
+  const resolvedTranscriptAssetId = useMemo(() => {
+    if (activeTranscriptAssetId && assetsById[activeTranscriptAssetId]?.kind === 'video') {
+      return activeTranscriptAssetId
+    }
+    return videoAssets[0]?.id ?? null
+  }, [activeTranscriptAssetId, assetsById, videoAssets])
+
+  const activeTranscriptAsset = resolvedTranscriptAssetId
+    ? assetsById[resolvedTranscriptAssetId] ?? null
+    : null
+
+  const activeAssetStats = useMemo(() => {
+    if (!activeTranscriptAsset) {
+      return computeEditStats([], [], 0)
+    }
+    const assetSegs = computeKeptSegments(
+      activeTranscriptAsset.tokens,
+      activeTranscriptAsset.duration
+    )
+    return computeEditStats(
+      activeTranscriptAsset.tokens,
+      assetSegs,
+      activeTranscriptAsset.duration
+    )
+  }, [activeTranscriptAsset])
+
+  // Import one or multiple video/audio files cleanly
+  const importMediaFiles = useCallback(
+    async (files: File[], autoAddToTimeline = true) => {
+      if (files.length === 0) return
+      setInStudio(true)
+
+      for (const file of files) {
+        const kind = inferMediaKind(file)
+        const id = `asset-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+        const url = URL.createObjectURL(file)
+
+        const placeholder: MediaAsset = {
+          id,
+          kind,
+          name: file.name,
+          file,
+          url,
+          duration: 0,
+          analysis: null,
+          analyzing: true,
+          rawWords: [],
+          tokens: [],
+        }
+
+        setAssetsById((prev) => ({ ...prev, [id]: placeholder }))
+        setAssetOrder((prev) => [...prev, id])
+
+        try {
+          const [videoMeta, audio] = await Promise.all([
+            kind === 'video' ? probeVideoFile(url) : Promise.resolve(null),
+            analyzeMediaAudio(file).catch(() => null),
+          ])
+
+          const duration = audio?.duration || videoMeta?.duration || 0
+          const silences = audio
+            ? detectSilences(audio.rmsDb, audio.frameDuration, duration, silence)
+            : []
+          const initialTokens =
+            kind === 'video' && audio
+              ? buildTranscriptTokens([], silences, duration, silence.minSilenceSec)
+              : []
+
+          setAssetsById((prev) => {
+            const existing = prev[id]
+            if (!existing) return prev
+            return {
+              ...prev,
+              [id]: {
+                ...existing,
+                duration,
+                width: videoMeta?.width,
+                height: videoMeta?.height,
+                thumbnailUrl: videoMeta?.thumbnailUrl,
+                analysis: audio,
+                analyzing: false,
+                tokens: initialTokens,
+              },
+            }
+          })
+
+          if (autoAddToTimeline && duration > 0.05) {
+            if (kind === 'video') {
+              const clipId = `vclip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+              setVideoClips((prev) => [
+                ...prev,
+                {
+                  id: clipId,
+                  assetId: id,
+                  name: file.name,
+                  sourceStart: 0,
+                  sourceEnd: duration,
+                  volume: 1,
+                  muted: false,
+                },
+              ])
+              setActiveTranscriptAssetId((curr) => curr ?? id)
+              setSelectedTimelineItem({ kind: 'video', id: clipId })
+            } else {
+              const clipId = `aclip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+              setAudioClips((prev) => [
+                ...prev,
+                {
+                  id: clipId,
+                  assetId: id,
+                  name: file.name,
+                  timelineStart: 0,
+                  sourceStart: 0,
+                  sourceEnd: duration,
+                  volume: 0.55,
+                  fadeIn: 0.3,
+                  fadeOut: 0.5,
+                  muted: false,
+                },
+              ])
+              setSelectedTimelineItem({ kind: 'audio', id: clipId })
+            }
+          }
+        } catch (err) {
+          setAssetsById((prev) => {
+            const existing = prev[id]
+            if (!existing) return prev
+            return {
+              ...prev,
+              [id]: { ...existing, analyzing: false },
+            }
+          })
+          showToast(
+            err instanceof Error
+              ? `Could not decode ${file.name}: ${err.message}`
+              : `Could not decode ${file.name}`
+          )
+        }
+      }
+    },
+    [silence, showToast]
+  )
+
+  const handleAddVideoAssetToTimeline = useCallback(
+    (assetId: string) => {
+      const asset = assetsById[assetId]
+      if (!asset || asset.duration <= 0.05) return
+      pushHistory()
+      const clipId = `vclip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      setVideoClips((prev) => [
+        ...prev,
+        {
+          id: clipId,
+          assetId,
+          name: asset.name,
+          sourceStart: 0,
+          sourceEnd: asset.duration,
+          volume: 1,
+          muted: false,
+        },
+      ])
+      setActiveTranscriptAssetId((curr) => curr ?? assetId)
+      setSelectedTimelineItem({ kind: 'video', id: clipId })
+      showToast(`Added "${asset.name}" to Video Track`)
+    },
+    [assetsById, pushHistory, showToast]
+  )
+
+  const handleAddAudioAssetToTimeline = useCallback(
+    (assetId: string) => {
+      const asset = assetsById[assetId]
+      if (!asset || asset.duration <= 0.05) return
+      pushHistory()
+      const clipId = `aclip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      setAudioClips((prev) => [
+        ...prev,
+        {
+          id: clipId,
+          assetId,
+          name: asset.name,
+          timelineStart: currentEditedTime,
+          sourceStart: 0,
+          sourceEnd: asset.duration,
+          volume: 0.55,
+          fadeIn: 0.3,
+          fadeOut: 0.5,
+          muted: false,
+        },
+      ])
+      setSelectedTimelineItem({ kind: 'audio', id: clipId })
+      showToast(`Added "${asset.name}" to Audio Track`)
+    },
+    [assetsById, currentEditedTime, pushHistory, showToast]
+  )
+
+  const handleRemoveAsset = useCallback(
+    (assetId: string) => {
+      const asset = assetsById[assetId]
+      if (!asset) return
+      pushHistory()
+      URL.revokeObjectURL(asset.url)
+      setVideoClips((prev) => prev.filter((c) => c.assetId !== assetId))
+      setAudioClips((prev) => prev.filter((c) => c.assetId !== assetId))
+      setAssetOrder((prev) => prev.filter((id) => id !== assetId))
+      setAssetsById((prev) => {
+        const next = { ...prev }
+        delete next[assetId]
+        return next
+      })
+      if (activeTranscriptAssetId === assetId) {
+        setActiveTranscriptAssetId(null)
+      }
+      showToast(`Removed "${asset.name}"`)
+    },
+    [assetsById, activeTranscriptAssetId, pushHistory, showToast]
+  )
+
+  // Update transcript tokens for a specific asset
+  const updateAssetTokens = useCallback(
+    (assetId: string, updater: (prev: TranscriptToken[]) => TranscriptToken[]) => {
+      pushHistory()
+      setAssetsById((prev) => {
+        const asset = prev[assetId]
+        if (!asset) return prev
+        return {
+          ...prev,
+          [assetId]: { ...asset, tokens: updater(asset.tokens) },
+        }
+      })
+    },
+    [pushHistory]
+  )
+
+  // Whisper Transcription with automatic WebGPU -> CPU fallback & diagnostics
   const handleCancelTranscribe = useCallback(() => {
     jobIdRef.current++
     terminateWorker()
@@ -272,16 +636,20 @@ export default function App() {
 
   const runWhisperTranscription = useCallback(
     (
-      pcm16k: Float32Array,
+      assetId: string,
       selectedModel: WhisperModelId,
       selectedDevice: ComputeDevice,
-      currentAnalysis: AudioAnalysis,
-      currentSilence: SilenceSettings
+      gpuFallbackReason?: string
     ) => {
+      const asset = assetsRef.current[assetId]
+      if (!asset?.analysis) {
+        showToast('Audio not ready for transcription yet.')
+        return
+      }
+      const currentAnalysis = asset.analysis
       const resolvedDevice: 'webgpu' | 'wasm' =
         selectedDevice === 'webgpu' ? 'webgpu' : 'wasm'
 
-      // Always terminate any previous/poisoned worker before starting a fresh job
       terminateWorker()
       const currentJobId = ++jobIdRef.current
 
@@ -289,6 +657,8 @@ export default function App() {
         status: 'loading-model',
         percent: 4,
         device: resolvedDevice,
+        assetId,
+        gpuFallbackReason,
         message: `Booting local Whisper worker (${resolvedDevice.toUpperCase()})...`,
       })
 
@@ -302,6 +672,7 @@ export default function App() {
         setTranscription({
           status: 'error',
           percent: 0,
+          assetId,
           message: err instanceof Error ? err.message : 'Failed to start Web Worker',
         })
         return
@@ -313,9 +684,16 @@ export default function App() {
       const bootTimer = window.setTimeout(() => {
         if (!workerBooted && jobIdRef.current === currentJobId) {
           terminateWorker()
+          if (resolvedDevice === 'webgpu') {
+            showToast('WebGPU timed out — falling back to CPU (WASM)')
+            setComputeDevice('wasm')
+            runWhisperTranscription(assetId, selectedModel, 'wasm', 'WebGPU worker timed out')
+            return
+          }
           setTranscription({
             status: 'error',
             percent: 0,
+            assetId,
             message: 'Whisper worker timed out while booting. Click Transcribe AI to retry.',
           })
         }
@@ -326,25 +704,21 @@ export default function App() {
         if (jobIdRef.current !== currentJobId) return
         terminateWorker()
         if (resolvedDevice === 'webgpu') {
-          showToast('WebGPU crashed — automatically switching to stable CPU (WASM)')
+          showToast('WebGPU failed — switching automatically to CPU (WASM)')
           setComputeDevice('wasm')
-          runWhisperTranscription(pcm16k, selectedModel, 'wasm', currentAnalysis, currentSilence)
+          runWhisperTranscription(
+            assetId,
+            selectedModel,
+            'wasm',
+            ev.message || 'WebGPU worker crashed'
+          )
           return
         }
         setTranscription({
           status: 'error',
           percent: 0,
+          assetId,
           message: ev.message || 'Web Worker crashed while loading Whisper.',
-        })
-      }
-
-      worker.onmessageerror = () => {
-        window.clearTimeout(bootTimer)
-        if (jobIdRef.current !== currentJobId) return
-        setTranscription({
-          status: 'error',
-          percent: 0,
-          message: 'Worker message deserialization failed.',
         })
       }
 
@@ -357,7 +731,7 @@ export default function App() {
           window.clearTimeout(bootTimer)
           worker.postMessage({
             type: 'transcribe',
-            audio: pcm16k,
+            audio: currentAnalysis.pcm16k,
             modelId: selectedModel,
             device: resolvedDevice,
           })
@@ -367,243 +741,302 @@ export default function App() {
         if (data.type === 'progress') {
           workerBooted = true
           window.clearTimeout(bootTimer)
-          setTranscription({
+          setTranscription((prev) => ({
+            ...prev,
             status: data.status,
             percent: data.percent,
             message: data.message,
             device: data.device,
-          })
+            assetId,
+          }))
         } else if (data.type === 'complete') {
           window.clearTimeout(bootTimer)
           const words: RawWordChunk[] = data.words
-          setRawWords(words)
           const silences = detectSilences(
             currentAnalysis.rmsDb,
             currentAnalysis.frameDuration,
             currentAnalysis.duration,
-            currentSilence
+            silence
           )
           const merged = buildTranscriptTokens(
             words,
             silences,
             currentAnalysis.duration,
-            currentSilence.minSilenceSec
+            silence.minSilenceSec
           )
-          setTokens(merged)
-          setUndoStack([])
-          setRedoStack([])
-          setTranscription({
+          setAssetsById((prev) => {
+            const target = prev[assetId]
+            if (!target) return prev
+            return {
+              ...prev,
+              [assetId]: { ...target, rawWords: words, tokens: merged },
+            }
+          })
+          setTranscription((prev) => ({
+            ...prev,
             status: 'done',
             percent: 100,
             message: `Transcribed ${words.length} words locally`,
             device: data.device,
-          })
+            assetId,
+          }))
           showToast(`Transcribed ${words.length} words offline!`)
         } else if (data.type === 'error') {
           window.clearTimeout(bootTimer)
-          // If WebGPU lost device, terminate poisoned worker & respawn a clean WASM worker automatically
           if (resolvedDevice === 'webgpu') {
             terminateWorker()
-            showToast('WebGPU lost device — retrying cleanly on CPU (WASM)...')
+            showToast('WebGPU disconnected — retrying cleanly on CPU (WASM)...')
             setComputeDevice('wasm')
             runWhisperTranscription(
-              pcm16k,
+              assetId,
               selectedModel,
               'wasm',
-              currentAnalysis,
-              currentSilence
+              data.message || 'WebGPU device lost'
             )
             return
           }
           setTranscription({
             status: 'error',
             percent: 0,
+            assetId,
             message: data.message || 'Transcription failed',
           })
         }
       }
     },
-    [terminateWorker, showToast]
+    [silence, terminateWorker, showToast]
   )
-
-  const loadMediaFile = useCallback(
-    async (selectedFile: File, autoTranscribe = false) => {
-      jobIdRef.current++
-      terminateWorker()
-      setAnalyzing(true)
-      setIsPlaying(false)
-      setSelectedId(null)
-      setRawWords([])
-      setUndoStack([])
-      setRedoStack([])
-      setTranscription({ status: 'idle', percent: 0, message: '' })
-
-      if (videoUrl) URL.revokeObjectURL(videoUrl)
-      const nextUrl = URL.createObjectURL(selectedFile)
-      setFile(selectedFile)
-      setVideoUrl(nextUrl)
-
-      try {
-        const audio = await analyzeMediaAudio(selectedFile)
-        setAnalysis(audio)
-        const silences = detectSilences(
-          audio.rmsDb,
-          audio.frameDuration,
-          audio.duration,
-          silence
-        )
-        const initialTokens = buildTranscriptTokens(
-          [],
-          silences,
-          audio.duration,
-          silence.minSilenceSec
-        )
-        setTokens(initialTokens)
-        setCurrentSourceTime(0)
-
-        if (autoTranscribe) {
-          runWhisperTranscription(audio.pcm16k, modelId, computeDevice, audio, silence)
-        }
-      } catch (err) {
-        showToast(
-          err instanceof Error
-            ? `Audio error: ${err.message}`
-            : 'Could not read audio track from file.'
-        )
-      } finally {
-        setAnalyzing(false)
-      }
-    },
-    [videoUrl, silence, modelId, computeDevice, runWhisperTranscription, terminateWorker, showToast]
-  )
-
-  const handleLoadDemo = useCallback(async () => {
-    setLoadingDemo(true)
-    try {
-      const resp = await fetch('./demo.mp4')
-      if (!resp.ok) throw new Error('Sample video not found')
-      const blob = await resp.blob()
-      const demoFile = new File([blob], 'scribecut-demo.mp4', { type: 'video/mp4' })
-      await loadMediaFile(demoFile, true)
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load sample video')
-    } finally {
-      setLoadingDemo(false)
-    }
-  }, [loadMediaFile, showToast])
 
   const handleSilenceChange = useCallback(
     (nextSilence: SilenceSettings) => {
       setSilence(nextSilence)
-      if (!analysis) return
-      const silences = detectSilences(
-        analysis.rmsDb,
-        analysis.frameDuration,
-        analysis.duration,
-        nextSilence
-      )
-      setTokens((prev) => {
-        const deletedWordIds = new Set(
-          prev.filter((t) => t.kind === 'word' && t.deleted).map((t) => t.id)
-        )
-        const hadSilencesCut =
-          prev.some((t) => t.kind === 'silence') &&
-          prev.filter((t) => t.kind === 'silence').every((t) => t.deleted)
-        const rebuilt = buildTranscriptTokens(
-          rawWords,
-          silences,
-          analysis.duration,
-          nextSilence.minSilenceSec
-        )
-        return rebuilt.map((t) => ({
-          ...t,
-          deleted: t.kind === 'silence' ? hadSilencesCut : deletedWordIds.has(t.id),
-        }))
+      setAssetsById((prev) => {
+        const next = { ...prev }
+        for (const [id, asset] of Object.entries(prev)) {
+          if (asset.kind !== 'video' || !asset.analysis) continue
+          const silences = detectSilences(
+            asset.analysis.rmsDb,
+            asset.analysis.frameDuration,
+            asset.analysis.duration,
+            nextSilence
+          )
+          const deletedWordIds = new Set(
+            asset.tokens.filter((t) => t.kind === 'word' && t.deleted).map((t) => t.id)
+          )
+          const ignoredIds = new Set(
+            asset.tokens.filter((t) => t.ignored).map((t) => t.id)
+          )
+          const hadSilencesCut =
+            asset.tokens.some((t) => t.kind === 'silence') &&
+            asset.tokens
+              .filter((t) => t.kind === 'silence')
+              .every((t) => t.deleted)
+          const rebuilt = buildTranscriptTokens(
+            asset.rawWords,
+            silences,
+            asset.analysis.duration,
+            nextSilence.minSilenceSec
+          )
+          next[id] = {
+            ...asset,
+            tokens: rebuilt.map((t) => ({
+              ...t,
+              deleted:
+                t.kind === 'silence' ? hadSilencesCut : deletedWordIds.has(t.id),
+              ignored: ignoredIds.has(t.id),
+            })),
+          }
+        }
+        return next
       })
     },
-    [analysis, rawWords]
+    []
   )
 
-  const segments = useMemo(
-    () => computeKeptSegments(tokens, analysis?.duration ?? 0),
-    [tokens, analysis?.duration]
+  // Timeline clip operations
+  const handleSplitAtPlayhead = useCallback(() => {
+    if (selectedTimelineItem?.kind === 'audio') {
+      const res = splitAudioClipAtTimelineTime(
+        audioClips,
+        selectedTimelineItem.id,
+        currentEditedTime
+      )
+      if (res) {
+        pushHistory()
+        setAudioClips(res.nextClips)
+        setSelectedTimelineItem({ kind: 'audio', id: res.newRightClipId })
+        showToast('Split audio clip at playhead')
+        return
+      }
+    }
+
+    // Find video clip at playhead (prefer selected video clip if playhead is inside it)
+    const hitSeg = segments.find(
+      (s) =>
+        currentEditedTime > s.editedStart + 0.05 &&
+        currentEditedTime < s.editedEnd - 0.05
+    )
+    if (!hitSeg) {
+      showToast('Move playhead inside a clip to split')
+      return
+    }
+    const res = splitVideoClipAtEditedTime(
+      videoClips,
+      hitSeg.clipId,
+      currentEditedTime,
+      segments
+    )
+    if (!res) {
+      showToast('Playhead is too close to the clip edge to split')
+      return
+    }
+    pushHistory()
+    setVideoClips(res.nextClips)
+    setSelectedTimelineItem({ kind: 'video', id: res.newRightClipId })
+    showToast('Split video clip at playhead')
+  }, [selectedTimelineItem, audioClips, videoClips, segments, currentEditedTime, pushHistory, showToast])
+
+  const handleDeleteSelectedClip = useCallback(() => {
+    if (!selectedTimelineItem) return
+    pushHistory()
+    if (selectedTimelineItem.kind === 'video') {
+      setVideoClips((prev) => prev.filter((c) => c.id !== selectedTimelineItem.id))
+      showToast('Deleted video clip from timeline')
+    } else {
+      setAudioClips((prev) => prev.filter((c) => c.id !== selectedTimelineItem.id))
+      showToast('Deleted audio clip from timeline')
+    }
+    setSelectedTimelineItem(null)
+  }, [selectedTimelineItem, pushHistory, showToast])
+
+  const handleMoveVideoClip = useCallback(
+    (clipId: string, direction: -1 | 1) => {
+      const idx = videoClips.findIndex((c) => c.id === clipId)
+      const targetIdx = idx + direction
+      if (idx === -1 || targetIdx < 0 || targetIdx >= videoClips.length) return
+      pushHistory()
+      const next = [...videoClips]
+      const [moved] = next.splice(idx, 1)
+      next.splice(targetIdx, 0, moved)
+      setVideoClips(next)
+    },
+    [videoClips, pushHistory]
   )
 
-  const stats = useMemo(
-    () => computeEditStats(tokens, segments, analysis?.duration ?? 0),
-    [tokens, segments, analysis?.duration]
-  )
-
-  const handleToggleDelete = useCallback(
-    (id: string) => {
-      commitTokens((prev) =>
-        prev.map((t) => (t.id === id ? { ...t, deleted: !t.deleted } : t))
+  const handleTrimVideoClip = useCallback(
+    (clipId: string, edge: 'start' | 'end', deltaSec: number) => {
+      setVideoClips((prev) =>
+        prev.map((c) => {
+          if (c.id !== clipId) return c
+          const asset = assetsRef.current[c.assetId]
+          return trimVideoClipEdge(c, edge, deltaSec, asset?.duration ?? c.sourceEnd)
+        })
       )
     },
-    [commitTokens]
+    []
   )
 
-  const handleRemoveAllSilences = useCallback(() => {
-    const allCut =
-      stats.silenceCount > 0 && stats.deletedSilences === stats.silenceCount
-    commitTokens((prev) =>
-      prev.map((t) => (t.kind === 'silence' ? { ...t, deleted: !allCut } : t))
+  const handleMoveAudioClip = useCallback((clipId: string, newTimelineStart: number) => {
+    setAudioClips((prev) =>
+      prev.map((c) =>
+        c.id === clipId ? { ...c, timelineStart: Math.max(0, newTimelineStart) } : c
+      )
     )
-    showToast(allCut ? 'Restored all silences' : `Cut ${stats.silenceCount} silences!`)
-  }, [commitTokens, stats.silenceCount, stats.deletedSilences, showToast])
+  }, [])
 
-  const handleRemoveAllFillers = useCallback(() => {
-    const allCut =
-      stats.fillerCount > 0 && stats.deletedFillers === stats.fillerCount
-    commitTokens((prev) =>
-      prev.map((t) => (t.isFiller ? { ...t, deleted: !allCut } : t))
-    )
-    showToast(allCut ? 'Restored filler words' : `Cut ${stats.fillerCount} filler words!`)
-  }, [commitTokens, stats.fillerCount, stats.deletedFillers, showToast])
+  const handleTrimAudioClip = useCallback(
+    (clipId: string, edge: 'start' | 'end', deltaSec: number) => {
+      setAudioClips((prev) =>
+        prev.map((c) => {
+          if (c.id !== clipId) return c
+          const asset = assetsRef.current[c.assetId]
+          return trimAudioClipEdge(c, edge, deltaSec, asset?.duration ?? c.sourceEnd)
+        })
+      )
+    },
+    []
+  )
 
-  const handleRestoreAll = useCallback(() => {
-    commitTokens((prev) => prev.map((t) => ({ ...t, deleted: false })))
-    showToast('All cuts restored')
-  }, [commitTokens, showToast])
+  const handleUpdateVideoClip = useCallback(
+    (clipId: string, patch: Partial<VideoClip>) => {
+      setVideoClips((prev) =>
+        prev.map((c) => (c.id === clipId ? { ...c, ...patch } : c))
+      )
+    },
+    []
+  )
+
+  const handleUpdateAudioClip = useCallback(
+    (clipId: string, patch: Partial<AudioClip>) => {
+      setAudioClips((prev) =>
+        prev.map((c) => (c.id === clipId ? { ...c, ...patch } : c))
+      )
+    },
+    []
+  )
+
+  const handlePreviewHighlight = useCallback(
+    (highlight: TimelineMarkerHighlight) => {
+      setSeekRequest({
+        editedTime: Math.max(0, highlight.editedStart - 0.15),
+        nonce: Date.now(),
+      })
+      setIsPlaying(true)
+    },
+    []
+  )
 
   const handleImportSrt = useCallback(
     async (srtFile: File) => {
-      if (!analysis) return
+      if (!activeTranscriptAsset?.analysis) return
       const text = await srtFile.text()
       const words = parseSubtitleFile(text)
       if (words.length === 0) {
         showToast('Could not parse any words from that subtitle file.')
         return
       }
-      setRawWords(words)
       const silences = detectSilences(
-        analysis.rmsDb,
-        analysis.frameDuration,
-        analysis.duration,
+        activeTranscriptAsset.analysis.rmsDb,
+        activeTranscriptAsset.analysis.frameDuration,
+        activeTranscriptAsset.analysis.duration,
         silence
       )
-      setTokens(
-        buildTranscriptTokens(words, silences, analysis.duration, silence.minSilenceSec)
+      const built = buildTranscriptTokens(
+        words,
+        silences,
+        activeTranscriptAsset.analysis.duration,
+        silence.minSilenceSec
       )
-      setUndoStack([])
-      setRedoStack([])
+      pushHistory()
+      setAssetsById((prev) => {
+        const target = prev[activeTranscriptAsset.id]
+        if (!target) return prev
+        return {
+          ...prev,
+          [activeTranscriptAsset.id]: { ...target, rawWords: words, tokens: built },
+        }
+      })
       showToast(`Imported ${words.length} words from ${srtFile.name}`)
     },
-    [analysis, silence, showToast]
+    [activeTranscriptAsset, silence, pushHistory, showToast]
   )
 
   const handleExportMp4 = useCallback(async () => {
-    if (!videoUrl || !analysis || !file) return
+    if (segments.length === 0) {
+      showToast('Add at least one video clip to export.')
+      return
+    }
     setIsPlaying(false)
+    const firstAsset = assetsById[segments[0].assetId]
+    const baseName = (firstAsset?.name ?? 'timeline').replace(/\.[^.]+$/, '')
     try {
       await exportEditedMp4({
-        videoUrl,
-        audioBuffer: analysis.audioBuffer,
-        tokens,
+        assetsById,
         segments,
+        audioClips,
         captions,
         framing,
-        baseName: file.name.replace(/\.[^.]+$/, ''),
+        baseName,
         onProgress: setExportProgress,
       })
       showToast('Exported clean MP4 with zero watermarks!')
@@ -611,9 +1044,11 @@ export default function App() {
       setExportProgress({ active: false, stage: '', percent: 0 })
       showToast(err instanceof Error ? err.message : 'MP4 export failed')
     }
-  }, [videoUrl, analysis, file, tokens, segments, captions, framing, showToast])
+  }, [assetsById, segments, audioClips, captions, framing, showToast])
 
+  // Global keyboard shortcuts
   useEffect(() => {
+    if (!inStudio) return
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
@@ -628,33 +1063,72 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault()
         handleRedo()
-      } else if (
-        (e.key === 'Backspace' || e.key === 'Delete' || e.key.toLowerCase() === 'x') &&
-        selectedId
-      ) {
+      } else if (e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey) {
         e.preventDefault()
-        handleToggleDelete(selectedId)
+        handleSplitAtPlayhead()
+      } else if (e.key === 'Backspace' || e.key === 'Delete') {
+        if (selectedWordId && resolvedTranscriptAssetId && leftTab === 'transcript') {
+          e.preventDefault()
+          updateAssetTokens(resolvedTranscriptAssetId, (prev) =>
+            prev.map((t) =>
+              t.id === selectedWordId ? { ...t, deleted: !t.deleted } : t
+            )
+          )
+        } else if (selectedTimelineItem) {
+          e.preventDefault()
+          handleDeleteSelectedClip()
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selectedId, handleUndo, handleRedo, handleToggleDelete])
+  }, [
+    inStudio,
+    leftTab,
+    selectedWordId,
+    resolvedTranscriptAssetId,
+    selectedTimelineItem,
+    handleUndo,
+    handleRedo,
+    handleSplitAtPlayhead,
+    handleDeleteSelectedClip,
+    updateAssetTokens,
+  ])
 
-  if (!file || !videoUrl) {
+  const selectedVideoClip =
+    selectedTimelineItem?.kind === 'video'
+      ? videoClips.find((c) => c.id === selectedTimelineItem.id) ?? null
+      : null
+
+  const selectedAudioClip =
+    selectedTimelineItem?.kind === 'audio'
+      ? audioClips.find((c) => c.id === selectedTimelineItem.id) ?? null
+      : null
+
+  if (!inStudio) {
     return (
       <LandingDropzone
-        onSelectFile={(f) => loadMediaFile(f, true)}
-        onLoadDemo={handleLoadDemo}
-        loadingDemo={loadingDemo}
+        onSelectFiles={(files) => {
+          setLeftTab('media')
+          void importMediaFiles(files, true)
+        }}
+        onNewTimeline={() => {
+          setLeftTab('media')
+          setInStudio(true)
+        }}
       />
     )
   }
 
-  const baseName = file.name.replace(/\.[^.]+$/, '')
+  const baseName = (
+    activeTranscriptAsset?.name ??
+    videoAssets[0]?.name ??
+    'timeline'
+  ).replace(/\.[^.]+$/, '')
 
   return (
     <div className="h-screen flex flex-col bg-black text-white overflow-hidden">
-      {/* Clean Studio Top Bar with Real Optical Film-Grain Header Strip */}
+      {/* Studio Top Bar */}
       <header className="relative h-14 px-4 border-b border-[#222229] bg-black flex items-center justify-between gap-3 shrink-0 overflow-hidden">
         <img
           src="./header-strip.jpg"
@@ -669,12 +1143,10 @@ export default function App() {
               jobIdRef.current++
               terminateWorker()
               setIsPlaying(false)
-              setFile(null)
-              setVideoUrl(null)
-              setAnalysis(null)
+              setInStudio(false)
             }}
             className="p-2 border border-[#2A2A34] bg-black/70 hover:border-white text-zinc-300 hover:text-white transition-colors cursor-pointer"
-            title="Open another video"
+            title="Back to Home"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
@@ -689,8 +1161,8 @@ export default function App() {
           </div>
 
           <span className="text-[#3A3A46]">/</span>
-          <span className="font-mono-tech text-xs text-zinc-200 truncate max-w-[200px] sm:max-w-xs">
-            {file.name}
+          <span className="font-mono-tech text-xs text-zinc-200 truncate max-w-[180px] sm:max-w-xs">
+            Timeline 01 ({videoClips.length}V • {audioClips.length}A)
           </span>
         </div>
 
@@ -710,11 +1182,11 @@ export default function App() {
             </button>
           )}
           <span className="hidden md:inline-block font-mono-tech text-[10px] uppercase tracking-widest text-zinc-300 bg-black/70 border border-[#2A2A34] px-2.5 py-1">
-            LOCAL {transcription.device ? transcription.device.toUpperCase() : 'GPU/CPU'} ENGINE
+            {computeDevice === 'webgpu' ? 'GPU BETA' : 'CPU STABLE'}
           </span>
           <button
             type="button"
-            disabled={exportProgress.active || analyzing}
+            disabled={exportProgress.active || segments.length === 0}
             onClick={handleExportMp4}
             className="px-4 py-2 bg-[#C6FF34] hover:bg-white disabled:opacity-50 text-black font-display font-bold text-xs uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
@@ -730,178 +1202,393 @@ export default function App() {
         </div>
       </header>
 
-      {/* Architectural Hairline Grid Studio Workspace */}
-      {analyzing || !analysis ? (
-        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-zinc-400 bg-black">
-          <Loader2 className="w-8 h-8 text-[#C6FF34] animate-spin" />
-          <p className="font-mono-tech text-xs uppercase tracking-widest text-white">
-            Decoding audio waveform &amp; silence regions...
-          </p>
-        </div>
-      ) : (
+      {/* Main Proportional Resizable Studio Workspace */}
+      <div
+        ref={workspaceColRef}
+        className="flex-1 min-h-0 flex flex-col bg-black overflow-hidden"
+      >
         <div
-          ref={workspaceColRef}
-          className="flex-1 min-h-0 flex flex-col bg-black overflow-hidden"
+          ref={workspaceRowRef}
+          className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden"
         >
+          {/* 01 / Left Modular Studio Panel (Media | Audio | Transcript) */}
           <div
-            ref={workspaceRowRef}
-            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden"
+            className="min-h-0 min-w-0 shrink-0 flex flex-col bg-[#060608] overflow-hidden"
+            style={isDesktop ? { width: `${layout.leftPct}%` } : undefined}
           >
-            {/* 01 / Transcript */}
-            <div
-              className="min-h-0 min-w-0 shrink-0"
-              style={isDesktop ? { width: `${layout.leftPct}%` } : undefined}
-            >
+            {/* CapCut-Inspired Clean Tab Rail */}
+            <div className="border-b border-[#222229] bg-black grid grid-cols-3 shrink-0">
+              {[
+                {
+                  id: 'media' as const,
+                  label: 'Media',
+                  count: videoAssets.length,
+                  icon: Film,
+                },
+                {
+                  id: 'audio' as const,
+                  label: 'Audio',
+                  count: audioAssets.length,
+                  icon: Music,
+                },
+                {
+                  id: 'transcript' as const,
+                  label: 'Transcript',
+                  count: activeAssetStats.totalWords,
+                  icon: FileText,
+                },
+              ].map((t) => {
+                const active = leftTab === t.id
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setLeftTab(t.id)}
+                    className={`py-2.5 px-2 font-mono-tech text-[11px] font-bold uppercase tracking-wider inline-flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[#C6FF34] text-[#C6FF34] bg-[#0D0D12]'
+                        : 'border-transparent text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <t.icon className="w-3.5 h-3.5" />
+                    <span>{t.label}</span>
+                    {t.count > 0 && (
+                      <span className="text-[9px] px-1 bg-[#1C1C24] text-zinc-300">
+                        {t.count}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+
+            {leftTab === 'media' && (
+              <MediaBinPanel
+                videoAssets={videoAssets}
+                onImportFiles={(files) => void importMediaFiles(files, true)}
+                onAddToTimeline={handleAddVideoAssetToTimeline}
+                onRemoveAsset={handleRemoveAsset}
+              />
+            )}
+
+            {leftTab === 'audio' && (
+              <AudioBinPanel
+                audioAssets={audioAssets}
+                audioClips={audioClips}
+                selectedAudioClipId={
+                  selectedTimelineItem?.kind === 'audio'
+                    ? selectedTimelineItem.id
+                    : null
+                }
+                onImportAudioFiles={(files) => void importMediaFiles(files, true)}
+                onAddAudioToTimeline={handleAddAudioAssetToTimeline}
+                onRemoveAudioAsset={handleRemoveAsset}
+                onSelectAudioClip={(clipId) =>
+                  setSelectedTimelineItem({ kind: 'audio', id: clipId })
+                }
+                onUpdateAudioClip={handleUpdateAudioClip}
+                onDeleteAudioClip={(clipId) => {
+                  pushHistory()
+                  setAudioClips((prev) => prev.filter((c) => c.id !== clipId))
+                  if (selectedTimelineItem?.id === clipId) {
+                    setSelectedTimelineItem(null)
+                  }
+                }}
+              />
+            )}
+
+            {leftTab === 'transcript' && (
               <TranscriptEditor
-                tokens={tokens}
-                stats={stats}
+                videoAssets={videoAssets}
+                activeAssetId={resolvedTranscriptAssetId}
+                onSelectActiveAsset={setActiveTranscriptAssetId}
+                tokens={activeTranscriptAsset?.tokens ?? []}
+                stats={activeAssetStats}
                 currentSourceTime={currentSourceTime}
-                selectedId={selectedId}
+                selectedId={selectedWordId}
                 transcription={transcription}
                 modelId={modelId}
                 computeDevice={computeDevice}
                 onModelChange={setModelId}
                 onComputeDeviceChange={setComputeDevice}
-                onStartTranscribe={() =>
-                  runWhisperTranscription(
-                    analysis.pcm16k,
-                    modelId,
-                    computeDevice,
-                    analysis,
-                    silence
-                  )
-                }
+                onStartTranscribe={() => {
+                  if (resolvedTranscriptAssetId) {
+                    runWhisperTranscription(
+                      resolvedTranscriptAssetId,
+                      modelId,
+                      computeDevice
+                    )
+                  }
+                }}
                 onCancelTranscribe={handleCancelTranscribe}
                 onImportSrt={handleImportSrt}
                 onSelectToken={(tok) => {
-                  setSelectedId(tok.id)
-                  setSeekRequest({ sourceTime: tok.start, nonce: Date.now() })
-                }}
-                onToggleDeleteToken={handleToggleDelete}
-                onEditWordText={(id, newText) =>
-                  commitTokens((prev) =>
-                    prev.map((t) => (t.id === id ? { ...t, text: newText } : t))
+                  setSelectedWordId(tok.id)
+                  if (!resolvedTranscriptAssetId) return
+                  const firstClip = videoClips.find(
+                    (c) =>
+                      c.assetId === resolvedTranscriptAssetId &&
+                      tok.start >= c.sourceStart &&
+                      tok.start <= c.sourceEnd
                   )
-                }
-                onRemoveAllSilences={handleRemoveAllSilences}
-                onRemoveAllFillers={handleRemoveAllFillers}
-                onRestoreAll={handleRestoreAll}
+                  if (firstClip) {
+                    const ed = clipSourceToEditedTime(firstClip.id, tok.start, segments)
+                    if (ed !== null) {
+                      setSeekRequest({ editedTime: ed, nonce: Date.now() })
+                    }
+                  }
+                }}
+                onPreviewToken={(tok) => {
+                  if (!resolvedTranscriptAssetId) return
+                  const firstClip = videoClips.find(
+                    (c) =>
+                      c.assetId === resolvedTranscriptAssetId &&
+                      tok.start >= c.sourceStart &&
+                      tok.start <= c.sourceEnd
+                  )
+                  if (firstClip) {
+                    const ed = clipSourceToEditedTime(firstClip.id, tok.start, segments)
+                    if (ed !== null) {
+                      setSeekRequest({
+                        editedTime: Math.max(0, ed - 0.12),
+                        nonce: Date.now(),
+                      })
+                      setIsPlaying(true)
+                    }
+                  }
+                }}
+                onToggleDeleteToken={(tokenId) => {
+                  if (!resolvedTranscriptAssetId) return
+                  updateAssetTokens(resolvedTranscriptAssetId, (prev) =>
+                    prev.map((t) =>
+                      t.id === tokenId ? { ...t, deleted: !t.deleted } : t
+                    )
+                  )
+                }}
+                onIgnoreTokenHighlight={(tokenId) => {
+                  if (!resolvedTranscriptAssetId) return
+                  updateAssetTokens(resolvedTranscriptAssetId, (prev) =>
+                    prev.map((t) =>
+                      t.id === tokenId ? { ...t, ignored: true } : t
+                    )
+                  )
+                }}
+                onEditWordText={(tokenId, newText) => {
+                  if (!resolvedTranscriptAssetId) return
+                  updateAssetTokens(resolvedTranscriptAssetId, (prev) =>
+                    prev.map((t) => (t.id === tokenId ? { ...t, text: newText } : t))
+                  )
+                }}
+                onRemoveAllSilences={() => {
+                  if (!resolvedTranscriptAssetId) return
+                  const allCut =
+                    activeAssetStats.silenceCount > 0 &&
+                    activeAssetStats.deletedSilences === activeAssetStats.silenceCount
+                  updateAssetTokens(resolvedTranscriptAssetId, (prev) =>
+                    prev.map((t) =>
+                      t.kind === 'silence' ? { ...t, deleted: !allCut } : t
+                    )
+                  )
+                  showToast(
+                    allCut
+                      ? 'Restored all silences'
+                      : `Cut ${activeAssetStats.silenceCount} silences!`
+                  )
+                }}
+                onRemoveAllFillers={() => {
+                  if (!resolvedTranscriptAssetId) return
+                  const allCut =
+                    activeAssetStats.fillerCount > 0 &&
+                    activeAssetStats.deletedFillers === activeAssetStats.fillerCount
+                  updateAssetTokens(resolvedTranscriptAssetId, (prev) =>
+                    prev.map((t) => (t.isFiller ? { ...t, deleted: !allCut } : t))
+                  )
+                  showToast(
+                    allCut
+                      ? 'Restored filler words'
+                      : `Cut ${activeAssetStats.fillerCount} filler words!`
+                  )
+                }}
+                onRestoreAll={() => {
+                  if (!resolvedTranscriptAssetId) return
+                  updateAssetTokens(resolvedTranscriptAssetId, (prev) =>
+                    prev.map((t) => ({ ...t, deleted: false, ignored: false }))
+                  )
+                  showToast('Restored all transcript cuts')
+                }}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
                 canUndo={undoStack.length > 0}
                 canRedo={redoStack.length > 0}
               />
-            </div>
-
-            {isDesktop && (
-              <ResizeHandle
-                orientation="vertical"
-                ariaLabel="Resize transcript and monitor panels"
-                onDrag={handleDragLeftDivider}
-                onReset={() => {
-                  setLayout((prev) => ({
-                    ...prev,
-                    leftPct: DEFAULT_LAYOUT.leftPct,
-                    rightPct: DEFAULT_LAYOUT.rightPct,
-                  }))
-                  showToast('Reset column proportions')
-                }}
-              />
             )}
-
-            {/* 02 / Monitor */}
-            <div className="flex-1 min-h-0 min-w-0">
-              <VideoPreview
-                videoUrl={videoUrl}
-                tokens={tokens}
-                segments={segments}
-                captions={captions}
-                framing={framing}
-                seekRequest={seekRequest}
-                isPlaying={isPlaying}
-                onPlayingChange={setIsPlaying}
-                onTimeUpdate={(src) => setCurrentSourceTime(src)}
-                onAspectRatioChange={(aspectRatio) =>
-                  setFraming((f) => ({ ...f, aspectRatio }))
-                }
-              />
-            </div>
-
-            {isDesktop && (
-              <ResizeHandle
-                orientation="vertical"
-                ariaLabel="Resize monitor and inspector panels"
-                onDrag={handleDragRightDivider}
-                onReset={() => {
-                  setLayout((prev) => ({
-                    ...prev,
-                    leftPct: DEFAULT_LAYOUT.leftPct,
-                    rightPct: DEFAULT_LAYOUT.rightPct,
-                  }))
-                  showToast('Reset column proportions')
-                }}
-              />
-            )}
-
-            {/* 03 / Inspector */}
-            <div
-              className="min-h-0 min-w-0 shrink-0"
-              style={isDesktop ? { width: `${layout.rightPct}%` } : undefined}
-            >
-              <StyleSidebar
-                captions={captions}
-                framing={framing}
-                silence={silence}
-                exportProgress={exportProgress}
-                onCaptionsChange={setCaptions}
-                onFramingChange={setFraming}
-                onSilenceChange={handleSilenceChange}
-                onExportMp4={handleExportMp4}
-                onExportSrt={() => {
-                  exportEditedSrt(tokens, segments, captions.wordsPerLine, baseName)
-                  showToast('Exported re-timed .SRT subtitles!')
-                }}
-                onExportFcpxml={() => {
-                  exportFcpxml(segments, analysis.duration, file.name)
-                  showToast('Exported DaVinci Resolve / Premiere .FCPXML!')
-                }}
-                onExportTxt={() => {
-                  exportCleanTranscript(tokens, baseName)
-                  showToast('Exported clean transcript .TXT!')
-                }}
-              />
-            </div>
           </div>
 
-          <ResizeHandle
-            orientation="horizontal"
-            ariaLabel="Resize waveform timeline height"
-            onDrag={handleDragWaveformDivider}
-            onReset={() => {
-              setLayout((prev) => ({
-                ...prev,
-                waveformHeight: DEFAULT_LAYOUT.waveformHeight,
-              }))
-              showToast('Reset waveform height')
-            }}
-          />
+          {isDesktop && (
+            <ResizeHandle
+              orientation="vertical"
+              ariaLabel="Resize studio panel and monitor"
+              onDrag={handleDragLeftDivider}
+              onReset={() => {
+                setLayout((prev) => ({
+                  ...prev,
+                  leftPct: DEFAULT_LAYOUT.leftPct,
+                  rightPct: DEFAULT_LAYOUT.rightPct,
+                }))
+                showToast('Reset column proportions')
+              }}
+            />
+          )}
 
-          {/* 04 / WaveSurfer Waveform */}
-          <div className="shrink-0">
-            <WaveformTimeline
-              videoUrl={videoUrl}
-              peaks={analysis.peaks}
-              duration={analysis.duration}
-              tokens={tokens}
-              currentSourceTime={currentSourceTime}
-              panelHeight={layout.waveformHeight}
-              onSeekSource={(sourceTime) =>
-                setSeekRequest({ sourceTime, nonce: Date.now() })
+          {/* 02 / Monitor */}
+          <div className="flex-1 min-h-0 min-w-0">
+            <VideoPreview
+              assetsById={assetsById}
+              segments={segments}
+              audioClips={audioClips}
+              captions={captions}
+              framing={framing}
+              seekRequest={seekRequest}
+              isPlaying={isPlaying}
+              onPlayingChange={setIsPlaying}
+              onTimeUpdate={(ed, src, assetId) => {
+                setCurrentEditedTime(ed)
+                setCurrentSourceTime(src)
+                if (assetId && assetId !== activeTranscriptAssetId && !activeTranscriptAssetId) {
+                  setActiveTranscriptAssetId(assetId)
+                }
+              }}
+              onAspectRatioChange={(aspectRatio) =>
+                setFraming((f) => ({ ...f, aspectRatio }))
               }
             />
           </div>
+
+          {isDesktop && (
+            <ResizeHandle
+              orientation="vertical"
+              ariaLabel="Resize monitor and inspector"
+              onDrag={handleDragRightDivider}
+              onReset={() => {
+                setLayout((prev) => ({
+                  ...prev,
+                  leftPct: DEFAULT_LAYOUT.leftPct,
+                  rightPct: DEFAULT_LAYOUT.rightPct,
+                }))
+                showToast('Reset column proportions')
+              }}
+            />
+          )}
+
+          {/* 03 / Inspector */}
+          <div
+            className="min-h-0 min-w-0 shrink-0"
+            style={isDesktop ? { width: `${layout.rightPct}%` } : undefined}
+          >
+            <StyleSidebar
+              captions={captions}
+              framing={framing}
+              silence={silence}
+              exportProgress={exportProgress}
+              selectedVideoClip={selectedVideoClip}
+              selectedAudioClip={selectedAudioClip}
+              totalDuration={totalDuration}
+              videoClipCount={videoClips.length}
+              audioClipCount={audioClips.length}
+              onUpdateVideoClip={handleUpdateVideoClip}
+              onUpdateAudioClip={handleUpdateAudioClip}
+              onCaptionsChange={setCaptions}
+              onFramingChange={setFraming}
+              onSilenceChange={handleSilenceChange}
+              onExportMp4={handleExportMp4}
+              onExportSrt={() => {
+                if (!activeTranscriptAsset) return
+                const assetSegs = computeKeptSegments(
+                  activeTranscriptAsset.tokens,
+                  activeTranscriptAsset.duration
+                )
+                exportEditedSrt(
+                  activeTranscriptAsset.tokens,
+                  assetSegs,
+                  captions.wordsPerLine,
+                  baseName
+                )
+                showToast('Exported re-timed .SRT subtitles!')
+              }}
+              onExportFcpxml={() => {
+                if (!activeTranscriptAsset) return
+                const assetSegs = computeKeptSegments(
+                  activeTranscriptAsset.tokens,
+                  activeTranscriptAsset.duration
+                )
+                exportFcpxml(
+                  assetSegs,
+                  activeTranscriptAsset.duration,
+                  activeTranscriptAsset.name
+                )
+                showToast('Exported DaVinci Resolve / Premiere .FCPXML!')
+              }}
+              onExportTxt={() => {
+                if (!activeTranscriptAsset) return
+                exportCleanTranscript(activeTranscriptAsset.tokens, baseName)
+                showToast('Exported clean transcript .TXT!')
+              }}
+            />
+          </div>
         </div>
-      )}
+
+        <ResizeHandle
+          orientation="horizontal"
+          ariaLabel="Resize multi-track timeline height"
+          onDrag={handleDragTimelineDivider}
+          onReset={() => {
+            setLayout((prev) => ({
+              ...prev,
+              timelineHeight: DEFAULT_LAYOUT.timelineHeight,
+            }))
+            showToast('Reset timeline height')
+          }}
+        />
+
+        {/* 04 / Multi-Track Timeline */}
+        <div className="shrink-0">
+          <MultiTrackTimeline
+            videoClips={videoClips}
+            audioClips={audioClips}
+            assetsById={assetsById}
+            segments={segments}
+            currentEditedTime={currentEditedTime}
+            selectedItem={selectedTimelineItem}
+            panelHeight={layout.timelineHeight}
+            canUndo={undoStack.length > 0}
+            canRedo={redoStack.length > 0}
+            onSeekEdited={(editedTime) =>
+              setSeekRequest({ editedTime, nonce: Date.now() })
+            }
+            onSelectItem={setSelectedTimelineItem}
+            onSplitAtPlayhead={handleSplitAtPlayhead}
+            onDeleteSelected={handleDeleteSelectedClip}
+            onMoveVideoClip={handleMoveVideoClip}
+            onTrimVideoClip={handleTrimVideoClip}
+            onMoveAudioClip={handleMoveAudioClip}
+            onTrimAudioClip={handleTrimAudioClip}
+            onCutHighlightToken={(assetId, tokenId) => {
+              updateAssetTokens(assetId, (prev) =>
+                prev.map((t) => (t.id === tokenId ? { ...t, deleted: true } : t))
+              )
+              showToast('Cut highlighted filler/silence')
+            }}
+            onIgnoreHighlightToken={(assetId, tokenId) => {
+              updateAssetTokens(assetId, (prev) =>
+                prev.map((t) => (t.id === tokenId ? { ...t, ignored: true } : t))
+              )
+            }}
+            onPreviewHighlightToken={handlePreviewHighlight}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+          />
+        </div>
+      </div>
 
       {/* High-Contrast Studio Toast */}
       {toast && (
