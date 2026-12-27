@@ -35,9 +35,10 @@ import { createDefaultColorGrade } from './engine/colorGradingEngine'
 import {
   exportCleanTranscript,
   exportEditedMp4,
-  exportEditedSrt,
-  exportEditedVtt,
-  exportFcpxml,
+  buildEditedSubtitleCues,
+  exportSubtitles,
+  buildFcpxml,
+  downloadBlob,
 } from './engine/exporters'
 import { loadCustomFontFile } from './engine/fontManager'
 import { BUILTIN_LUTS, parseLutFile } from './engine/lutParser'
@@ -227,9 +228,18 @@ export default function App() {
     project: ScribeCutProjectFile
     linkedFiles: Record<string, File>
   } | null>(null)
-  const [autosaveDraft, setAutosaveDraft] = useState<ScribeCutProjectFile | null>(
-    () => loadProjectAutosaveDraft()
-  )
+  const [timelineExport, setTimelineExport] = useState(true)
+  const [autosaveDraft, setAutosaveDraft] = useState<ScribeCutProjectFile | null>(null)
+  const [draftError, setDraftError] = useState<string | null>(null)
+  useEffect(() => {
+    let active = true
+    loadProjectAutosaveDraft().then(
+      (draft) => { if (active) setAutosaveDraft(draft) },
+      () => { if (active) setDraftError('Cannot read local drafts') }
+    )
+    return () => { active = false }
+  }, [])
+
   const projectFileInputRef = useRef<HTMLInputElement>(null)
 
   const availableLuts = useMemo(
@@ -298,9 +308,28 @@ export default function App() {
     })
   }, [])
 
-  const handleClearAutosaveDraft = useCallback(() => {
-    clearProjectAutosaveDraft()
-    setAutosaveDraft(null)
+  const pendingDraft = useRef<(() => ScribeCutProjectFile) | null>(null)
+  const handleClearAutosaveDraft = useCallback(async () => {
+    pendingDraft.current = null
+    try {
+      await clearProjectAutosaveDraft()
+      setAutosaveDraft(null)
+      setDraftError(null)
+      return true
+    } catch {
+      setDraftError('Cannot clear local draft')
+      return false
+    }
+  }, [])
+
+  const persistDraft = useCallback(async (project: ScribeCutProjectFile) => {
+    try {
+      await saveProjectAutosaveDraft(project)
+      setAutosaveDraft(project)
+      setDraftError(null)
+    } catch {
+      setDraftError('Autosave failed')
+    }
   }, [])
   const [toast, setToast] = useState<string | null>(null)
 
@@ -1702,33 +1731,36 @@ export default function App() {
     }
     const project = buildCurrentProjectSnapshot()
     downloadProjectFile(project)
-    saveProjectAutosaveDraft(project)
-    setAutosaveDraft(project)
+    pendingDraft.current = null
+    if (preferences.autoSaveDrafts) void persistDraft(project)
     showToast(`Saved ${project.name}.scribecut`)
-  }, [videoClips.length, audioClips.length, buildCurrentProjectSnapshot, showToast])
+  }, [videoClips.length, audioClips.length, buildCurrentProjectSnapshot, showToast, preferences.autoSaveDrafts, persistDraft])
 
-  // Silent debounced auto-save to localStorage every 3.5s while editing
+  // Keep the latest snapshot builder. Continuous edits must not postpone a save forever.
   useEffect(() => {
-    if (
-      !inStudio ||
-      !preferences.autoSaveDrafts ||
-      (videoClips.length === 0 && audioClips.length === 0)
-    ) {
-      return
+    pendingDraft.current = inStudio && preferences.autoSaveDrafts &&
+      (videoClips.length > 0 || audioClips.length > 0) ? buildCurrentProjectSnapshot : null
+  }, [inStudio, preferences.autoSaveDrafts, videoClips.length, audioClips.length, buildCurrentProjectSnapshot])
+
+  const flushDraft = useCallback(() => {
+    const snapshot = pendingDraft.current
+    if (!snapshot) return
+    pendingDraft.current = null
+    void persistDraft(snapshot())
+  }, [persistDraft])
+
+  useEffect(() => {
+    if (!inStudio || !preferences.autoSaveDrafts) return
+    const onVisibility = () => { if (document.hidden) flushDraft() }
+    const timer = window.setInterval(flushDraft, 3500)
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', flushDraft)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', flushDraft)
     }
-    const timer = window.setTimeout(() => {
-      const snap = buildCurrentProjectSnapshot()
-      saveProjectAutosaveDraft(snap)
-      setAutosaveDraft(snap)
-    }, 3500)
-    return () => window.clearTimeout(timer)
-  }, [
-    inStudio,
-    preferences.autoSaveDrafts,
-    videoClips.length,
-    audioClips.length,
-    buildCurrentProjectSnapshot,
-  ])
+  }, [inStudio, preferences.autoSaveDrafts, flushDraft])
 
   const finalizeLoadedProject = useCallback(
     async (project: ScribeCutProjectFile, linkedFiles: Record<string, File>) => {
@@ -1800,7 +1832,7 @@ export default function App() {
         setSavedPresets(project.savedPresets)
         persistSavedPresets(project.savedPresets)
       }
-      if (restoredLuts.length > 0) setCustomLuts(restoredLuts)
+      setCustomLuts(restoredLuts)
 
       const firstVidId =
         project.assetOrder.find((id) => nextAssets[id]?.kind === 'video') ?? null
@@ -1891,6 +1923,7 @@ export default function App() {
   if (!inStudio) {
     return (
       <>
+        {draftError && <div role="alert" className="fixed top-2 left-2 z-50 bg-amber-200 text-black p-2 text-xs">{draftError}</div>}
         <LandingDropzone
           onSelectFiles={(files) => {
             setLeftTab('media')
@@ -1959,8 +1992,52 @@ export default function App() {
     'timeline'
   ).replace(/\.[^.]+$/, '')
 
+  const exportScopeControl = (
+    <label className="flex items-center justify-between text-xs text-zinc-300">
+      Export scope
+      <select className="rounded bg-zinc-900 p-1 text-white"
+        value={timelineExport ? 'timeline' : 'source'}
+        onChange={e => setTimelineExport(e.target.value === 'timeline')}>
+        <option value="timeline">Edited timeline</option>
+        <option value="source">Current source</option>
+      </select>
+    </label>
+  )
+  const exportSelection = () => {
+    if (timelineExport) return segments
+    if (!activeTranscriptAsset) return []
+    const { id, duration, name } = activeTranscriptAsset
+    return computeProjectSegments([{
+      id: 'source', assetId: id, name, sourceStart: 0, sourceEnd: duration,
+      muted: false, volume: 1,
+    }], assetsById)
+  }
+  const exportName = timelineExport ? 'timeline' : baseName
+  const handleSubtitleExport = (format: 'srt' | 'vtt') => {
+    const cues = buildEditedSubtitleCues(exportSelection(), assetsById, captions.wordsPerLine)
+    if (!cues.length) return showToast('No subtitles in this selection.')
+    exportSubtitles(format, cues, exportName)
+    showToast(`Exported ${cues.length} ${format.toUpperCase()} cues`)
+  }
+  const handleXmlExport = () => {
+    const selection = exportSelection()
+    if (!selection.length) return showToast('No video in this selection.')
+    const xml = buildFcpxml(selection, assetsById, exportSettings.fps,
+      framing.aspectRatio, exportSettings.resolution)
+    downloadBlob(new Blob([xml], { type: 'application/xml;charset=utf-8' }),
+      `${exportName}-scribecut.fcpxml`)
+    showToast('Exported FCPXML. Relink original media in your editor.')
+  }
+
   return (
     <div className="h-screen flex flex-col bg-black text-white overflow-hidden">
+      {draftError && (
+        <div role="alert" className="bg-amber-200 text-black text-center text-xs py-1 shrink-0">
+          {draftError} · <button type="button" onClick={handleSaveProjectFile} className="underline">
+            Download a .scribecut backup
+          </button>
+        </div>
+      )}
       {/* Studio Top Bar */}
       <header className="relative h-14 px-4 border-b border-[#222229] bg-black flex items-center justify-between gap-3 shrink-0 overflow-hidden">
         <img
@@ -1976,6 +2053,7 @@ export default function App() {
               jobIdRef.current++
               terminateWorker()
               setIsPlaying(false)
+              flushDraft()
               setInStudio(false)
             }}
             className="p-2 rounded-md border border-[#2A2A34] bg-black/70 hover:border-white text-zinc-300 hover:text-white transition-colors cursor-pointer"
@@ -1996,6 +2074,11 @@ export default function App() {
           <span className="text-[#3A3A46]">/</span>
           <span className="font-mono-tech text-xs text-zinc-200 truncate max-w-[180px] sm:max-w-xs">
             Timeline 01 ({videoClips.length}V • {audioClips.length}A)
+            {preferences.autoSaveDrafts && autosaveDraft && !draftError && (
+              <span className="block text-[10px] text-zinc-400">
+                Last draft {new Date(autosaveDraft.savedAt).toLocaleTimeString()}
+              </span>
+            )}
           </span>
         </div>
 
@@ -2270,34 +2353,9 @@ export default function App() {
                   showToast('Reset caption block to global style')
                 }}
                 onImportSubtitleFile={(file) => void handleImportSrt(file)}
-                onExportSrt={() => {
-                  if (!activeTranscriptAsset) return
-                  const assetSegs = computeKeptSegments(
-                    activeTranscriptAsset.tokens,
-                    activeTranscriptAsset.duration
-                  )
-                  exportEditedSrt(
-                    activeTranscriptAsset.tokens,
-                    assetSegs,
-                    captions.wordsPerLine,
-                    baseName
-                  )
-                  showToast('Exported re-timed .SRT subtitles!')
-                }}
-                onExportVtt={() => {
-                  if (!activeTranscriptAsset) return
-                  const assetSegs = computeKeptSegments(
-                    activeTranscriptAsset.tokens,
-                    activeTranscriptAsset.duration
-                  )
-                  exportEditedVtt(
-                    activeTranscriptAsset.tokens,
-                    assetSegs,
-                    captions.wordsPerLine,
-                    baseName
-                  )
-                  showToast('Exported re-timed .VTT (WebVTT) subtitles!')
-                }}
+                exportScopeControl={exportScopeControl}
+                onExportSrt={() => handleSubtitleExport('srt')}
+                onExportVtt={() => handleSubtitleExport('vtt')}
                 onShiftCaptionTiming={handleShiftCaptionTiming}
               />
             )}
@@ -2565,47 +2623,10 @@ export default function App() {
               onSilenceChange={handleSilenceChange}
               onExportSettingsChange={setExportSettings}
               onExportMp4={handleExportMp4}
-              onExportSrt={() => {
-                if (!activeTranscriptAsset) return
-                const assetSegs = computeKeptSegments(
-                  activeTranscriptAsset.tokens,
-                  activeTranscriptAsset.duration
-                )
-                exportEditedSrt(
-                  activeTranscriptAsset.tokens,
-                  assetSegs,
-                  captions.wordsPerLine,
-                  baseName
-                )
-                showToast('Exported re-timed .SRT subtitles!')
-              }}
-              onExportVtt={() => {
-                if (!activeTranscriptAsset) return
-                const assetSegs = computeKeptSegments(
-                  activeTranscriptAsset.tokens,
-                  activeTranscriptAsset.duration
-                )
-                exportEditedVtt(
-                  activeTranscriptAsset.tokens,
-                  assetSegs,
-                  captions.wordsPerLine,
-                  baseName
-                )
-                showToast('Exported re-timed .VTT (WebVTT) subtitles!')
-              }}
-              onExportFcpxml={() => {
-                if (!activeTranscriptAsset) return
-                const assetSegs = computeKeptSegments(
-                  activeTranscriptAsset.tokens,
-                  activeTranscriptAsset.duration
-                )
-                exportFcpxml(
-                  assetSegs,
-                  activeTranscriptAsset.duration,
-                  activeTranscriptAsset.name
-                )
-                showToast('Exported DaVinci Resolve / Premiere .FCPXML!')
-              }}
+              exportScopeControl={exportScopeControl}
+              onExportSrt={() => handleSubtitleExport('srt')}
+              onExportVtt={() => handleSubtitleExport('vtt')}
+              onExportFcpxml={handleXmlExport}
               onExportTxt={() => {
                 if (!activeTranscriptAsset) return
                 exportCleanTranscript(activeTranscriptAsset.tokens, baseName)

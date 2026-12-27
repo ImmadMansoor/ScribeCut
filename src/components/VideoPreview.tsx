@@ -67,7 +67,7 @@ const PREVIEW_QUALITY_OPTIONS: {
     id: 'full',
     shortLabel: 'Full',
     label: 'Full quality',
-    desc: 'Original video resolution',
+    desc: 'Highest preview detail, export unchanged',
     maxDim: 1080,
   },
   {
@@ -1627,6 +1627,9 @@ export function VideoPreview({
                 <div className="absolute bottom-full right-0 mb-2 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-[#2A2A34] bg-[#14141B] shadow-2xl p-1.5 z-40 space-y-0.5">
                   {PREVIEW_QUALITY_OPTIONS.map((q) => {
                     const active = previewQuality === q.id
+                    const size = getOutputDimensions(
+                      primaryAssetDims.width, primaryAssetDims.height, framing.aspectRatio, q.maxDim
+                    )
                     return (
                       <button
                         key={q.id}
@@ -1644,7 +1647,7 @@ export function VideoPreview({
                         </span>
                         <span className="min-w-0">
                           <span className="block text-xs font-semibold text-white">
-                            {q.label}
+                            {q.label} · {size.width} × {size.height}
                           </span>
                           <span className="block text-[10px] text-zinc-400 leading-snug">
                             {q.desc}

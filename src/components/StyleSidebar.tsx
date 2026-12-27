@@ -127,6 +127,7 @@ interface StyleSidebarProps {
   onSilenceChange: (next: SilenceSettings) => void
   onExportSettingsChange: (next: ExportSettings) => void
   onExportMp4: () => void
+  exportScopeControl: React.ReactNode
   onExportSrt: () => void
   onExportVtt: () => void
   onExportFcpxml: () => void
@@ -261,6 +262,7 @@ export function StyleSidebar({
   onSilenceChange,
   onExportSettingsChange,
   onExportMp4,
+  exportScopeControl,
   onExportSrt,
   onExportVtt,
   onExportFcpxml,
@@ -2662,9 +2664,9 @@ export function StyleSidebar({
                 Subtitles &amp; Pro Timelines
               </div>
 
+              {exportScopeControl}
               <button
                 type="button"
-                disabled={videoClipCount === 0}
                 onClick={onExportSrt}
                 className="w-full py-2.5 px-3 rounded-lg bg-black hover:border-[#C6FF34] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
               >
@@ -2677,7 +2679,6 @@ export function StyleSidebar({
 
               <button
                 type="button"
-                disabled={videoClipCount === 0}
                 onClick={onExportVtt}
                 className="w-full py-2.5 px-3 rounded-lg bg-black hover:border-[#22D3EE] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
               >
@@ -2688,9 +2689,12 @@ export function StyleSidebar({
                 <Download className="w-3.5 h-3.5 text-zinc-400" />
               </button>
 
+              <p className="text-[11px] text-zinc-400">
+                FCPXML includes video cuts and speed changes. Relink media after import.
+                Effects, transitions, captions and the audio mix are omitted.
+              </p>
               <button
                 type="button"
-                disabled={videoClipCount === 0}
                 onClick={onExportFcpxml}
                 className="w-full py-2.5 px-3 rounded-lg bg-black hover:border-[#7F3AED] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center justify-between border border-[#222229] transition-colors cursor-pointer"
               >
@@ -2709,7 +2713,7 @@ export function StyleSidebar({
               >
                 <span className="inline-flex items-center gap-2">
                   <FileText className="w-4 h-4 text-white" />
-                  Clean Transcript (.TXT)
+                  Current Source Transcript (.TXT)
                 </span>
                 <Download className="w-3.5 h-3.5 text-zinc-400" />
               </button>

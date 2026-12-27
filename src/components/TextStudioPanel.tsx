@@ -61,6 +61,7 @@ interface TextStudioPanelProps {
   onEditCaptionWord: (tokenId: string, newText: string) => void
   onClearCaptionGroupOverride: (groupId: string) => void
   onImportSubtitleFile: (file: File) => void
+  exportScopeControl: React.ReactNode
   onExportSrt: () => void
   onExportVtt: () => void
   onShiftCaptionTiming: (offsetSec: number) => void
@@ -89,6 +90,7 @@ export function TextStudioPanel({
   onEditCaptionWord,
   onClearCaptionGroupOverride,
   onImportSubtitleFile,
+  exportScopeControl,
   onExportSrt,
   onExportVtt,
   onShiftCaptionTiming,
@@ -564,6 +566,7 @@ export function TextStudioPanel({
               }}
             />
 
+            {exportScopeControl}
             <div className="grid grid-cols-3 gap-1.5">
               <button
                 type="button"
@@ -577,7 +580,6 @@ export function TextStudioPanel({
               </button>
               <button
                 type="button"
-                disabled={captionGroups.length === 0}
                 onClick={onExportSrt}
                 className="py-1.5 px-2 border border-[#2A2A34] hover:border-[#C6FF34] disabled:opacity-40 bg-[#0A0A0E] text-white font-mono-tech text-[9px] font-bold uppercase inline-flex items-center justify-center gap-1 cursor-pointer"
               >
@@ -586,7 +588,6 @@ export function TextStudioPanel({
               </button>
               <button
                 type="button"
-                disabled={captionGroups.length === 0}
                 onClick={onExportVtt}
                 className="py-1.5 px-2 border border-[#2A2A34] hover:border-[#C6FF34] disabled:opacity-40 bg-[#0A0A0E] text-white font-mono-tech text-[9px] font-bold uppercase inline-flex items-center justify-center gap-1 cursor-pointer"
               >

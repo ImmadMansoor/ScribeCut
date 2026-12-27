@@ -178,38 +178,58 @@ export function downloadProjectFile(project: ScribeCutProjectFile): void {
   setTimeout(() => URL.revokeObjectURL(url), 4000)
 }
 
-export function saveProjectAutosaveDraft(project: ScribeCutProjectFile): void {
-  try {
-    // Strip heavy custom LUT arrays if autosave exceeds ~3MB localStorage budget
-    const compact: ScribeCutProjectFile = {
-      ...project,
-      customLuts: project.customLuts.filter((l) => l.dataQ.length <= 20000),
+// Serialize reads, writes and clears so a slow startup read cannot overtake a save.
+let pending: Promise<void> = Promise.resolve()
+
+function draftTransaction(action: 'read' | 'write' | 'clear', project?: ScribeCutProjectFile) {
+  const result = pending.then(() => new Promise<ScribeCutProjectFile | null>((resolve, reject) => {
+    const open = indexedDB.open('scribecut-drafts', 1)
+    open.onupgradeneeded = () => open.result.createObjectStore('projects')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      try {
+        const tx = db.transaction('projects', action === 'read' ? 'readonly' : 'readwrite')
+        const store = tx.objectStore('projects')
+        const request = action === 'read' ? store.get('latest')
+          : action === 'clear' ? store.delete('latest') : store.put(project, 'latest')
+        tx.onabort = () => reject(tx.error)
+        // A successful request can still be rolled back at commit (e.g. quota).
+        tx.oncomplete = () => resolve(action === 'read' ? request.result ?? null : null)
+      } catch (error) {
+        reject(error)
+      } finally {
+        db.close()
+      }
     }
-    const serialized = JSON.stringify(compact)
-    if (serialized.length < 3_500_000) {
-      window.localStorage.setItem(AUTOSAVE_STORAGE_KEY, serialized)
-    }
-  } catch {
-    // Ignore quota errors gracefully
-  }
+  }))
+  pending = result.then(() => {}, () => {})
+  return result
 }
 
-export function loadProjectAutosaveDraft(): ScribeCutProjectFile | null {
-  try {
-    const raw = window.localStorage.getItem(AUTOSAVE_STORAGE_KEY)
-    if (!raw) return null
-    return parseProjectJson(raw)
-  } catch {
-    return null
-  }
+export async function saveProjectAutosaveDraft(project: ScribeCutProjectFile): Promise<void> {
+  await draftTransaction('write', project)
+  // Retire the old snapshot only after the complete replacement is durable.
+  try { localStorage.removeItem(AUTOSAVE_STORAGE_KEY) } catch { /* storage disabled */ }
 }
 
-export function clearProjectAutosaveDraft(): void {
+export async function loadProjectAutosaveDraft(): Promise<ScribeCutProjectFile | null> {
+  let draft: ScribeCutProjectFile | null
   try {
-    window.localStorage.removeItem(AUTOSAVE_STORAGE_KEY)
-  } catch {
-    // Ignore
+    draft = await draftTransaction('read')
+  } catch (error) {
+    const legacy = localStorage.getItem(AUTOSAVE_STORAGE_KEY)
+    if (legacy) return parseProjectJson(legacy)
+    throw error
   }
+  if (draft) return draft
+  const legacy = localStorage.getItem(AUTOSAVE_STORAGE_KEY)
+  return legacy ? parseProjectJson(legacy) : null
+}
+
+export async function clearProjectAutosaveDraft(): Promise<void> {
+  await draftTransaction('clear')
+  localStorage.removeItem(AUTOSAVE_STORAGE_KEY)
 }
 
 /**

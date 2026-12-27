@@ -13,7 +13,6 @@ import type {
   ExportProgress,
   ExportResolutionId,
   FramingSettings,
-  KeptSegment,
   LutAsset,
   MediaAsset,
   ProjectSegment,
@@ -34,13 +33,12 @@ import {
   getProjectDuration,
   getVideoClipRanges,
 } from './multiTrack'
-import { mapSegmentEditedOffsetToSource } from './speedEngine'
+import { mapSegmentEditedOffsetToSource, mapSegmentSourceToEditedOffset } from './speedEngine'
 import {
   formatCuesAsSrt,
   formatCuesAsVtt,
   type SubtitleCue,
 } from './subtitleEngine'
-import { sourceToEditedTime } from './timeline'
 import { applyTransitionEasing } from './transitionEngine'
 
 export function downloadBlob(blob: Blob, filename: string): void {
@@ -54,52 +52,44 @@ export function downloadBlob(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 5000)
 }
 
-function buildEditedSubtitleCues(
-  tokens: TranscriptToken[],
-  segments: KeptSegment[],
+export function buildEditedSubtitleCues(
+  segments: ProjectSegment[],
+  assets: Record<string, MediaAsset>,
   wordsPerLine: number
 ): SubtitleCue[] {
-  const groups = buildCaptionGroups(tokens, wordsPerLine)
-  return groups.map((g, idx) => {
-    const startTime = sourceToEditedTime(g.start, segments)
-    const endTime = Math.max(startTime + 0.15, sourceToEditedTime(g.end, segments))
-    return {
-      id: `edited-cue-${idx + 1}`,
-      startTime,
-      endTime,
-      text: g.words.map((w) => w.text).join(' '),
+  const cues: SubtitleCue[] = []
+  for (const seg of segments) {
+    // Each occurrence of a source has its own trim, speed and timeline offset.
+    const toEdited = (time: number) => Math.min(seg.editedEnd, seg.editedStart +
+      mapSegmentSourceToEditedOffset(time, seg.start, seg.end, seg.clipSourceStart,
+        seg.clipSourceDuration, seg.speedRate, seg.reverse, seg.rampPoints))
+    const words = assets[seg.assetId].tokens
+      .filter(t => t.kind === 'word' && !t.deleted && t.end > seg.start && t.start < seg.end)
+      .map(t => ({
+        ...t,
+        start: toEdited(seg.reverse ? t.end : t.start),
+        end: toEdited(seg.reverse ? t.start : t.end),
+      }))
+      .sort((a, b) => a.start - b.start)
+    for (const group of buildCaptionGroups(words, wordsPerLine)) {
+      if (Math.round(group.end * 1000) <= Math.round(group.start * 1000)) continue
+      cues.push({
+        id: `edited-cue-${cues.length + 1}`,
+        startTime: group.start,
+        endTime: group.end,
+        text: group.words.map(w => w.text).join(' '),
+      })
     }
-  })
+  }
+  return cues
 }
 
-/**
- * Exports re-timed .SRT subtitles aligned to the edited (cut) video timeline.
- */
-export function exportEditedSrt(
-  tokens: TranscriptToken[],
-  segments: KeptSegment[],
-  wordsPerLine: number,
-  baseName: string
+export function exportSubtitles(
+  format: 'srt' | 'vtt', cues: SubtitleCue[], baseName: string
 ): void {
-  const cues = buildEditedSubtitleCues(tokens, segments, wordsPerLine)
-  const content = formatCuesAsSrt(cues)
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
-  downloadBlob(blob, `${baseName}-scribecut.srt`)
-}
-
-/**
- * Exports re-timed WebVTT (.vtt) subtitles aligned to the edited (cut) video timeline.
- */
-export function exportEditedVtt(
-  tokens: TranscriptToken[],
-  segments: KeptSegment[],
-  wordsPerLine: number,
-  baseName: string
-): void {
-  const cues = buildEditedSubtitleCues(tokens, segments, wordsPerLine)
-  const content = formatCuesAsVtt(cues)
-  const blob = new Blob([content], { type: 'text/vtt;charset=utf-8' })
-  downloadBlob(blob, `${baseName}-scribecut.vtt`)
+  const content = format === 'srt' ? formatCuesAsSrt(cues) : formatCuesAsVtt(cues)
+  const type = format === 'srt' ? 'text/plain' : 'text/vtt'
+  downloadBlob(new Blob([content], { type: type + ';charset=utf-8' }), `${baseName}-scribecut.${format}`)
 }
 
 /**
@@ -117,55 +107,91 @@ export function exportCleanTranscript(
   downloadBlob(blob, `${baseName}-transcript.txt`)
 }
 
-/**
- * Exports DaVinci Resolve / Premiere Pro / Final Cut Pro FCPXML 1.9 timeline
- * containing exact kept clip segments.
- */
-export function exportFcpxml(
-  segments: KeptSegment[],
-  originalDuration: number,
-  sourceFilename: string,
-  fps = 30
-): void {
-  const toFrames = (sec: number) => `${Math.max(1, Math.round(sec * fps))}/${fps}s`
-  const editedTotal =
-    segments.length > 0 ? segments[segments.length - 1].editedEnd : originalDuration
+function xmlAttribute(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+}
 
-  const safeName = sourceFilename.replace(/[<>&"']/g, '_')
-  const clipNodes = segments
-    .map(
-      (seg, i) =>
-        `            <asset-clip name="${safeName} #${i + 1}" ref="r2" offset="${toFrames(
-          seg.editedStart
-        )}" start="${toFrames(seg.start)}" duration="${toFrames(seg.end - seg.start)}" />`
+function projectDimensions(
+  sizes: { width?: number; height?: number }[],
+  aspect: FramingSettings['aspectRatio'],
+  resolution: ExportResolutionId
+) {
+  const ratio = (sizes[0].width || 1920) / (sizes[0].height || 1080)
+  const short = Math.max(...sizes.map(s => Math.min(s.width || 1920, s.height || 1080)))
+  return getExportDimensions(
+    ratio >= 1 ? Math.round(short * ratio) : short,
+    ratio >= 1 ? short : Math.round(short / ratio),
+    aspect, resolution
+  )
+}
+
+// FCPXML time maps use clip-local time and source media values. Sample nonlinear
+// ramps at output frame boundaries, using the same inverse map as playback.
+function timeMap(seg: ProjectSegment, frames: number, fps: number): string {
+  const points: string[] = []
+  const step = seg.rampPoints ? 1 : frames
+  for (let i = 0; i <= frames; i += step) {
+    const offset = (seg.editedEnd - seg.editedStart) * i / frames
+    const { sourceTime } = mapSegmentEditedOffsetToSource(
+      offset, seg.start, seg.end, seg.clipSourceStart, seg.clipSourceDuration,
+      seg.speedRate, seg.reverse, seg.rampPoints
     )
-    .join('\n')
+    const value = i === frames ? (seg.reverse ? seg.start : seg.end) : sourceTime
+    points.push(`<timept time="${i}/${fps}s" value="${Math.round(value * 1000000)}/1000000s" interp="linear" />`)
+  }
+  return `<timeMap>${points.join('')}</timeMap>`
+}
 
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+export function buildFcpxml(
+  segments: ProjectSegment[], assets: Record<string, MediaAsset>,
+  fps: ExportFps, aspect: FramingSettings['aspectRatio'], resolution: ExportResolutionId
+): string {
+  if (!segments.length) throw new Error('No video segments to export.')
+  const ids = [...new Set(segments.map(seg => seg.assetId))]
+  const refs = new Map(ids.map((id, i) => [id, `r${i + 2}`]))
+  const { width, height } = projectDimensions(ids.map(id => assets[id]), aspect, resolution)
+  const time = (frame: number) => `${frame}/${fps}s`
+  const resources = ids.map((id, i) => {
+    const a = assets[id]
+    const format = `f${i}`
+    // Browsers expose filenames only. Editors can relink these placeholders.
+    return `    <format id="${format}" frameDuration="1/${fps}s" width="${a.width || width}" height="${a.height || height}" />
+    <asset id="${refs.get(id)}" name="${xmlAttribute(a.name)}" start="0s" duration="${time(Math.ceil(a.duration * fps))}" hasVideo="1" hasAudio="1" format="${format}">
+      <media-rep kind="original-media" src="file:///${encodeURIComponent(a.name)}" />
+    </asset>`
+  })
+  let cursor = 0
+  const spine = segments.map((seg, i) => {
+    // Round absolute boundaries, never individual lengths. Adjacent cuts share a frame.
+    const end = Math.round(seg.editedEnd * fps)
+    const frames = end - cursor
+    if (frames <= 0) return ''
+    const retimed = seg.reverse || seg.rampPoints || seg.speedRate !== 1
+    const start = retimed ? 0 : Math.round(seg.start * fps)
+    const node = `          <asset-clip name="${xmlAttribute(assets[seg.assetId].name)} #${i + 1}" ref="${refs.get(seg.assetId)}" offset="${time(cursor)}" start="${time(start)}" duration="${time(frames)}">${retimed ? timeMap(seg, frames, fps) : ''}</asset-clip>`
+    cursor = end
+    return node
+  })
+  return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE fcpxml>
 <fcpxml version="1.9">
   <resources>
-    <format id="r1" name="FFVideoFormat1080p${fps}" frameDuration="1/${fps}s" width="1920" height="1080" />
-    <asset id="r2" name="${safeName}" src="file://./${safeName}" start="0s" duration="${toFrames(
-    originalDuration
-  )}" hasVideo="1" hasAudio="1" format="r1" />
+    <format id="r1" frameDuration="1/${fps}s" width="${width}" height="${height}" />
+${resources.join('\n')}
   </resources>
   <library>
     <event name="ScribeCut Export">
-      <project name="${safeName} (ScribeCut)">
-        <sequence format="r1" duration="${toFrames(editedTotal)}" tcStart="0s" tcFormat="NDF">
+      <project name="${xmlAttribute(assets[ids[0]].name)} (ScribeCut)">
+        <sequence format="r1" duration="${time(cursor)}" tcStart="0s" tcFormat="NDF">
           <spine>
-${clipNodes}
+${spine.join('\n')}
           </spine>
         </sequence>
       </project>
     </event>
   </library>
 </fcpxml>`
-
-  const blob = new Blob([xml], { type: 'application/xml;charset=utf-8' })
-  const baseName = sourceFilename.replace(/\.[^.]+$/, '')
-  downloadBlob(blob, `${baseName}-scribecut.fcpxml`)
 }
 
 /**
@@ -394,28 +420,9 @@ export async function exportEditedMp4(params: {
     throw new Error('Could not initialize primary video asset for export.')
   }
 
-  // Use the highest short-edge resolution among all timeline clips as source max,
-  // while preserving the primary clip's native aspect ratio when set to 'original'.
-  let maxSourceShort = Math.min(
-    firstVideo.videoWidth || 1920,
-    firstVideo.videoHeight || 1080
-  )
-  videoEls.forEach((v) => {
-    const s = Math.min(v.videoWidth || 0, v.videoHeight || 0)
-    if (s > maxSourceShort) maxSourceShort = s
-  })
-  const firstRatio =
-    (firstVideo.videoWidth || 1920) / Math.max(1, firstVideo.videoHeight || 1080)
-  const effectiveSourceW =
-    firstRatio >= 1 ? Math.round(maxSourceShort * firstRatio) : maxSourceShort
-  const effectiveSourceH =
-    firstRatio >= 1 ? maxSourceShort : Math.round(maxSourceShort / firstRatio)
-
-  const { width, height, effectiveResolution } = getExportDimensions(
-    effectiveSourceW,
-    effectiveSourceH,
-    framing.aspectRatio,
-    resolution
+  const { width, height, effectiveResolution } = projectDimensions(
+    Array.from(videoEls.values(), v => ({ width: v.videoWidth, height: v.videoHeight })),
+    framing.aspectRatio, resolution
   )
 
   const canvas = document.createElement('canvas')

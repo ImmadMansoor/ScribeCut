@@ -32,7 +32,7 @@ interface SettingsModalProps {
   preferences: AppPreferences
   autosaveDraftName: string | null
   onChangePreferences: (next: AppPreferences) => void
-  onClearAutosaveDraft: () => void
+  onClearAutosaveDraft: () => Promise<boolean>
   onNotify?: (message: string) => void
   onClose: () => void
 }
@@ -522,9 +522,9 @@ export function SettingsModal({
                   <button
                     type="button"
                     disabled={!autosaveDraftName}
-                    onClick={() => {
-                      onClearAutosaveDraft()
-                      onNotify?.('Cleared auto-saved project draft')
+                    onClick={async () => {
+                      const cleared = await onClearAutosaveDraft()
+                      onNotify?.(cleared ? 'Cleared auto-saved project draft' : 'Could not clear draft')
                     }}
                     className="px-2.5 py-1 rounded-md border border-[#2A2A34] hover:border-rose-500 text-zinc-300 hover:text-rose-400 disabled:opacity-35 font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 cursor-pointer transition-colors"
                   >
