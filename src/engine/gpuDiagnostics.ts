@@ -1,6 +1,7 @@
 import type { GpuAdapterInfo } from '../types/editor'
 
 interface GpuAdapterLike {
+  isFallbackAdapter?: boolean
   info?: {
     vendor?: string
     architecture?: string
@@ -21,8 +22,19 @@ interface GpuLike {
   }) => Promise<GpuAdapterLike | null>
 }
 
+export function isSoftwareAdapterText(combined: string): boolean {
+  const lower = combined.toLowerCase()
+  return (
+    lower.includes('swiftshader') ||
+    lower.includes('basic render') ||
+    lower.includes('llvmpipe') ||
+    lower.includes('software')
+  )
+}
+
 /**
- * Probes WebGPU adapter availability & vendor info cleanly without crashing.
+ * Probes browser WebGPU adapter availability & vendor info without crashing.
+ * Note: This is a browser-adapter probe, not proof of which adapter an ONNX session uses.
  */
 export async function probeWebGpuAdapter(): Promise<GpuAdapterInfo> {
   const gpu = (navigator as unknown as { gpu?: GpuLike }).gpu
@@ -33,6 +45,7 @@ export async function probeWebGpuAdapter(): Promise<GpuAdapterInfo> {
       vendor: '',
       architecture: '',
       description: 'WebGPU API not exposed in this browser',
+      isFallbackAdapter: false,
       isIntegratedLikely: false,
       error: 'WebGPU is disabled or unsupported in this browser build.',
     }
@@ -49,6 +62,7 @@ export async function probeWebGpuAdapter(): Promise<GpuAdapterInfo> {
         vendor: '',
         architecture: '',
         description: 'No WebGPU hardware adapter found',
+        isFallbackAdapter: false,
         isIntegratedLikely: false,
         error: 'Hardware acceleration may be off or blocked by your GPU driver.',
       }
@@ -62,28 +76,35 @@ export async function probeWebGpuAdapter(): Promise<GpuAdapterInfo> {
 
     const vendor = (rawInfo?.vendor ?? '').trim()
     const architecture = (rawInfo?.architecture ?? '').trim()
+    const device = (rawInfo?.device ?? '').trim()
+    const rawDesc = (rawInfo?.description ?? '').trim()
     const description = (
-      rawInfo?.description ||
-      rawInfo?.device ||
-      [vendor, architecture].filter(Boolean).join(' ') ||
-      'WebGPU Adapter Active'
+      rawDesc ||
+      device ||
+      [vendor, architecture].filter(Boolean).join(' · ') ||
+      'unknown'
     ).trim()
 
-    const combined = `${vendor} ${description}`.toLowerCase()
+    const combined = `${vendor} ${architecture} ${device} ${rawDesc}`.toLowerCase()
+    const isFallbackAdapter =
+      Boolean(adapter.isFallbackAdapter) || isSoftwareAdapterText(combined)
     const isIntegratedLikely =
       combined.includes('intel') ||
       combined.includes('uhd') ||
       combined.includes('iris') ||
-      combined.includes('basic render') ||
-      combined.includes('swiftshader')
+      isFallbackAdapter
 
     return {
       supported: true,
-      available: true,
+      available: !isFallbackAdapter,
       vendor,
       architecture,
       description,
+      isFallbackAdapter,
       isIntegratedLikely,
+      ...(isFallbackAdapter
+        ? { error: 'Only a software fallback WebGPU adapter is exposed.' }
+        : {}),
     }
   } catch (err) {
     return {
@@ -92,6 +113,7 @@ export async function probeWebGpuAdapter(): Promise<GpuAdapterInfo> {
       vendor: '',
       architecture: '',
       description: 'WebGPU probe failed',
+      isFallbackAdapter: false,
       isIntegratedLikely: false,
       error: err instanceof Error ? err.message : String(err),
     }
@@ -99,54 +121,7 @@ export async function probeWebGpuAdapter(): Promise<GpuAdapterInfo> {
 }
 
 /**
- * PowerShell snippet a Windows user can optionally run to ask Windows to prefer
- * their High-Performance GPU for Chrome/Edge and open Windows Graphics Settings.
+ * Windows Settings URI command users can paste in Run / PowerShell to open
+ * Windows Graphics Settings directly (no registry writes or scripts).
  */
-export const WINDOWS_GPU_POWERSHELL_SNIPPET = `Start-Process "ms-settings:display-advancedgraphics"`
-
-/**
- * Generates an optional, transparent Windows .bat helper script that sets Windows'
- * per-app High-Performance GPU preference for Chrome/Edge/Brave (user-level registry,
- * no admin required) and opens Windows Graphics Settings. Note: Lenovo/Asus BIOS
- * Hybrid / MUX mode can only be toggled inside Lenovo Vantage / Armoury Crate.
- */
-export function buildWindowsGpuHelperScript(): string {
-  return [
-    '@echo off',
-    'title ScribeCut - Windows High-Performance GPU Helper',
-    'echo ============================================================',
-    'echo  ScribeCut - Windows Browser GPU Helper',
-    'echo ============================================================',
-    'echo.',
-    'echo This script sets Windows "High Performance GPU" preference for',
-    'echo Chrome, Edge, and Brave (current user only) and opens Windows',
-    'echo Graphics Settings so you can confirm or adjust it.',
-    'echo.',
-    'echo Note: Laptop Hybrid / MUX GPU Mode (Lenovo Vantage / Asus',
-    'echo Armoury Crate) is controlled by your laptop firmware and must',
-    'echo be switched inside that app if needed.',
-    'echo.',
-    'set "REG_KEY=HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences"',
-    'if exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" (',
-    '  reg add "%REG_KEY%" /v "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" /t REG_SZ /d "GpuPreference=2;" /f >nul',
-    '  echo [OK] Set Chrome (Program Files) to High-Performance GPU',
-    ')',
-    'if exist "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" (',
-    '  reg add "%REG_KEY%" /v "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" /t REG_SZ /d "GpuPreference=2;" /f >nul',
-    '  echo [OK] Set Chrome (x86) to High-Performance GPU',
-    ')',
-    'if exist "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" (',
-    '  reg add "%REG_KEY%" /v "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" /t REG_SZ /d "GpuPreference=2;" /f >nul',
-    '  echo [OK] Set Microsoft Edge to High-Performance GPU',
-    ')',
-    'if exist "%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe" (',
-    '  reg add "%REG_KEY%" /v "%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe" /t REG_SZ /d "GpuPreference=2;" /f >nul',
-    '  echo [OK] Set Brave Browser to High-Performance GPU',
-    ')',
-    'echo.',
-    'echo Opening Windows Graphics Settings...',
-    'start ms-settings:display-advancedgraphics',
-    'echo Restart your browser after updating GPU settings.',
-    'pause',
-  ].join('\r\n')
-}
+export const WINDOWS_GPU_SETTINGS_CMD = `Start-Process "ms-settings:display-advancedgraphics"`

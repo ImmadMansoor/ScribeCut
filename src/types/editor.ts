@@ -628,12 +628,23 @@ export type WhisperModelId =
 
 export type ComputeDevice = 'auto' | 'webgpu' | 'wasm'
 
+export type TranscriptionFailureStage =
+  | 'adapter-probe'
+  | 'model-download'
+  | 'session-create'
+  | 'first-inference'
+  | 'inference'
+  | 'post-process'
+  | 'timeout'
+  | 'worker-error'
+
 export interface GpuAdapterInfo {
   supported: boolean
   available: boolean
   vendor: string
   architecture: string
   description: string
+  isFallbackAdapter: boolean
   isIntegratedLikely: boolean
   error?: string
 }
@@ -642,9 +653,15 @@ export interface TranscriptionProgress {
   status: 'idle' | 'loading-model' | 'transcribing' | 'done' | 'error'
   percent: number
   message: string
+  requestedDevice?: ComputeDevice
   device?: 'webgpu' | 'wasm'
+  adapterLabel?: string | null
+  workerReused?: boolean
   assetId?: string
   gpuFallbackReason?: string
+  failureStage?: TranscriptionFailureStage
+  timestampWarning?: string
+  cacheNotice?: string
 }
 
 export interface ExportProgress {

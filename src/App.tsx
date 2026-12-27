@@ -25,10 +25,12 @@ import { TranscriptEditor } from './components/TranscriptEditor'
 import { VideoPreview } from './components/VideoPreview'
 import {
   applyAppPreferencesToDom,
+  inspectModelBackendCache,
   loadAppPreferences,
   saveAppPreferences,
   type AppPreferences,
 } from './engine/appPreferences'
+import { probeWebGpuAdapter } from './engine/gpuDiagnostics'
 import { analyzeMediaAudio, detectSilences } from './engine/audioAnalyzer'
 import { buildCaptionGroups } from './engine/captionRenderer'
 import { createDefaultColorGrade } from './engine/colorGradingEngine'
@@ -230,6 +232,7 @@ export default function App() {
   } | null>(null)
   const [timelineExport, setTimelineExport] = useState(true)
   const [autosaveDraft, setAutosaveDraft] = useState<ScribeCutProjectFile | null>(null)
+  const [sessionDraftSavedAt, setSessionDraftSavedAt] = useState<number | null>(null)
   const [draftError, setDraftError] = useState<string | null>(null)
   useEffect(() => {
     let active = true
@@ -314,6 +317,7 @@ export default function App() {
     try {
       await clearProjectAutosaveDraft()
       setAutosaveDraft(null)
+      setSessionDraftSavedAt(null)
       setDraftError(null)
       return true
     } catch {
@@ -326,6 +330,7 @@ export default function App() {
     try {
       await saveProjectAutosaveDraft(project)
       setAutosaveDraft(project)
+      setSessionDraftSavedAt(project.savedAt)
       setDraftError(null)
     } catch {
       setDraftError('Autosave failed')
@@ -347,6 +352,8 @@ export default function App() {
   )
 
   const workerRef = useRef<Worker | null>(null)
+  const workerReadyRef = useRef(false)
+  const workerDeviceRef = useRef<'webgpu' | 'wasm' | null>(null)
   const jobIdRef = useRef(0)
   const workspaceColRef = useRef<HTMLDivElement>(null)
   const workspaceRowRef = useRef<HTMLDivElement>(null)
@@ -396,6 +403,8 @@ export default function App() {
       workerRef.current.terminate()
       workerRef.current = null
     }
+    workerReadyRef.current = false
+    workerDeviceRef.current = null
   }, [])
 
   useEffect(() => {
@@ -811,11 +820,19 @@ export default function App() {
   }, [terminateWorker, showToast])
 
   const runWhisperTranscription = useCallback(
-    function runWhisper(
+    async function runWhisper(
       assetId: string,
       selectedModel: WhisperModelId,
       selectedDevice: ComputeDevice,
-      gpuFallbackReason?: string
+      options?: {
+        forceBackend?: 'webgpu' | 'wasm'
+        gpuFallbackReason?: string
+        failureStage?: TranscriptionProgress['failureStage']
+        cacheNotice?: string
+        startSliceIndex?: number
+        priorWords?: RawWordChunk[]
+        midRunGpuRetried?: boolean
+      }
     ) {
       const asset = assetsRef.current[assetId]
       if (!asset?.analysis) {
@@ -823,78 +840,221 @@ export default function App() {
         return
       }
       const currentAnalysis = asset.analysis
-      const resolvedDevice: 'webgpu' | 'wasm' =
-        selectedDevice === 'webgpu' ? 'webgpu' : 'wasm'
-
-      terminateWorker()
       const currentJobId = ++jobIdRef.current
+      const startSliceIndex = options?.startSliceIndex ?? 0
+      const priorWords = options?.priorWords ?? []
 
-      setTranscription({
-        status: 'loading-model',
-        percent: 4,
-        device: resolvedDevice,
-        assetId,
-        gpuFallbackReason,
-        message: 'Preparing Scribe Transcriber…',
-      })
+      const cacheStatus = await inspectModelBackendCache(selectedModel)
+      if (jobIdRef.current !== currentJobId) return
 
-      let worker: Worker
-      try {
-        worker = new Worker(
-          new URL('./workers/whisperWorker.ts', import.meta.url),
-          { type: 'module' }
-        )
-      } catch (err) {
-        setTranscription({
-          status: 'error',
-          percent: 0,
-          assetId,
-          message: err instanceof Error ? err.message : 'Failed to start Web Worker',
-        })
-        return
+      let resolvedDevice: 'webgpu' | 'wasm'
+      let gpuFallbackReason = options?.gpuFallbackReason
+      let failureStage = options?.failureStage
+      let cacheNotice = options?.cacheNotice
+
+      if (options?.forceBackend) {
+        resolvedDevice = options.forceBackend
+      } else if (selectedDevice === 'wasm') {
+        resolvedDevice = 'wasm'
+      } else {
+        const gpuProbe = await probeWebGpuAdapter()
+        if (jobIdRef.current !== currentJobId) return
+        if (!gpuProbe.available || gpuProbe.isFallbackAdapter) {
+          resolvedDevice = 'wasm'
+          if (selectedDevice === 'webgpu') {
+            gpuFallbackReason =
+              gpuProbe.error || 'No hardware WebGPU adapter available'
+            failureStage = 'adapter-probe'
+          }
+        } else if (
+          selectedDevice === 'auto' &&
+          cacheStatus.wasmCached &&
+          !cacheStatus.webgpuCached
+        ) {
+          // Avoid an unexpected second ~150MB download when CPU weights are already cached
+          resolvedDevice = 'wasm'
+          cacheNotice =
+            'Using cached CPU weights to avoid a second download. Switch to GPU to download WebGPU weights.'
+        } else {
+          resolvedDevice = 'webgpu'
+        }
       }
 
-      workerRef.current = worker
-
-      let workerBooted = false
-      const bootTimer = window.setTimeout(() => {
-        if (!workerBooted && jobIdRef.current === currentJobId) {
-          terminateWorker()
-          if (resolvedDevice === 'webgpu') {
-            showToast('WebGPU timed out — falling back to CPU (WASM)')
-            setComputeDevice('wasm')
-            runWhisper(assetId, selectedModel, 'wasm', 'WebGPU worker timed out')
-            return
-          }
+      // Handle offline cleanly before starting an uncached backend
+      const targetCached =
+        resolvedDevice === 'webgpu'
+          ? cacheStatus.webgpuCached
+          : cacheStatus.wasmCached
+      if (typeof navigator !== 'undefined' && navigator.onLine === false && !targetCached) {
+        if (resolvedDevice === 'webgpu' && cacheStatus.wasmCached) {
+          resolvedDevice = 'wasm'
+          cacheNotice = 'Offline — using cached CPU weights.'
+        } else {
           setTranscription({
             status: 'error',
             percent: 0,
+            requestedDevice: selectedDevice,
+            device: resolvedDevice,
+            failureStage: 'model-download',
             assetId,
-            message: 'Transcriber timed out while starting. Click Transcribe AI to retry.',
+            message:
+              'Offline and required model weights are not cached locally. Reconnect once to download.',
           })
+          return
         }
-      }, 12000)
+      }
+
+      const canReuseWorker =
+        Boolean(workerRef.current) &&
+        workerReadyRef.current &&
+        workerDeviceRef.current === resolvedDevice &&
+        startSliceIndex === 0
+
+      if (!canReuseWorker) {
+        terminateWorker()
+      }
+
+      setTranscription({
+        status: 'loading-model',
+        percent: canReuseWorker ? 35 : 4,
+        requestedDevice: selectedDevice,
+        device: resolvedDevice,
+        workerReused: canReuseWorker,
+        assetId,
+        gpuFallbackReason,
+        failureStage,
+        cacheNotice,
+        message: canReuseWorker
+          ? 'Reusing warm transcriber session…'
+          : 'Preparing Scribe Transcriber…',
+      })
+
+      let worker: Worker
+      if (canReuseWorker && workerRef.current) {
+        worker = workerRef.current
+      } else {
+        try {
+          worker = new Worker(
+            new URL('./workers/whisperWorker.ts', import.meta.url),
+            { type: 'module' }
+          )
+        } catch (err) {
+          setTranscription({
+            status: 'error',
+            percent: 0,
+            requestedDevice: selectedDevice,
+            device: resolvedDevice,
+            failureStage: 'worker-error',
+            assetId,
+            message:
+              err instanceof Error ? err.message : 'Failed to start Web Worker',
+          })
+          return
+        }
+        workerRef.current = worker
+        workerReadyRef.current = false
+        workerDeviceRef.current = resolvedDevice
+      }
+
+      const fallbackToWasm = async (
+        reason: string,
+        stage: TranscriptionProgress['failureStage'],
+        resumeSlice: number,
+        resumeWords: RawWordChunk[]
+      ) => {
+        terminateWorker()
+        const latestCache = await inspectModelBackendCache(selectedModel)
+        if (jobIdRef.current !== currentJobId) return
+        if (
+          typeof navigator !== 'undefined' &&
+          navigator.onLine === false &&
+          !latestCache.wasmCached
+        ) {
+          setTranscription({
+            status: 'error',
+            percent: 0,
+            requestedDevice: selectedDevice,
+            device: 'webgpu',
+            gpuFallbackReason: reason,
+            failureStage: stage,
+            assetId,
+            message: `WebGPU failed (${reason}) and CPU fallback weights are unavailable offline.`,
+          })
+          return
+        }
+        const downloadNote = latestCache.wasmCached
+          ? undefined
+          : 'Downloading CPU (WASM) weights for fallback…'
+        showToast(
+          latestCache.wasmCached
+            ? 'WebGPU unavailable — retrying cleanly on cached CPU (WASM)'
+            : 'WebGPU unavailable — downloading CPU (WASM) weights for fallback…'
+        )
+        void runWhisper(assetId, selectedModel, selectedDevice, {
+          forceBackend: 'wasm',
+          gpuFallbackReason: reason,
+          failureStage: stage,
+          cacheNotice: downloadNote,
+          startSliceIndex: resumeSlice,
+          priorWords: resumeWords,
+          midRunGpuRetried: true,
+        })
+      }
+
+      let workerBooted = canReuseWorker
+      const bootTimer = canReuseWorker
+        ? null
+        : window.setTimeout(() => {
+            if (!workerBooted && jobIdRef.current === currentJobId) {
+              if (resolvedDevice === 'webgpu') {
+                void fallbackToWasm(
+                  'WebGPU worker timed out while starting',
+                  'timeout',
+                  startSliceIndex,
+                  priorWords
+                )
+                return
+              }
+              terminateWorker()
+              setTranscription({
+                status: 'error',
+                percent: 0,
+                requestedDevice: selectedDevice,
+                device: resolvedDevice,
+                failureStage: 'timeout',
+                assetId,
+                message:
+                  'Transcriber timed out while starting. Click Transcribe AI to retry.',
+              })
+            }
+          }, 12000)
+
+      const clearBootTimer = () => {
+        if (bootTimer !== null) window.clearTimeout(bootTimer)
+      }
 
       worker.onerror = (ev) => {
-        window.clearTimeout(bootTimer)
+        clearBootTimer()
         if (jobIdRef.current !== currentJobId) return
-        terminateWorker()
         if (resolvedDevice === 'webgpu') {
-          showToast('WebGPU failed — switching automatically to CPU (WASM)')
-          setComputeDevice('wasm')
-          runWhisper(
-            assetId,
-            selectedModel,
-            'wasm',
-            ev.message || 'WebGPU worker crashed'
+          void fallbackToWasm(
+            ev.message || 'WebGPU worker crashed',
+            'worker-error',
+            startSliceIndex,
+            priorWords
           )
           return
         }
+        terminateWorker()
         setTranscription({
           status: 'error',
           percent: 0,
+          requestedDevice: selectedDevice,
+          device: resolvedDevice,
+          failureStage: 'worker-error',
           assetId,
-          message: ev.message || 'Transcriber stopped unexpectedly while loading.',
+          message:
+            ev.message || 'Transcriber stopped unexpectedly while loading.',
         })
       }
 
@@ -904,29 +1064,45 @@ export default function App() {
 
         if (data.type === 'ready') {
           workerBooted = true
-          window.clearTimeout(bootTimer)
+          workerReadyRef.current = true
+          clearBootTimer()
           worker.postMessage({
             type: 'transcribe',
+            jobId: currentJobId,
             audio: currentAnalysis.pcm16k,
             modelId: selectedModel,
             device: resolvedDevice,
+            startSliceIndex,
+            priorWords,
           })
+          return
+        }
+
+        if (typeof data.jobId === 'number' && data.jobId !== currentJobId) {
           return
         }
 
         if (data.type === 'progress') {
           workerBooted = true
-          window.clearTimeout(bootTimer)
+          workerReadyRef.current = true
+          clearBootTimer()
           setTranscription((prev) => ({
             ...prev,
             status: data.status,
             percent: data.percent,
             message: data.message,
+            requestedDevice: selectedDevice,
             device: data.device,
+            adapterLabel: data.adapterLabel ?? prev.adapterLabel,
+            workerReused: Boolean(data.workerReused),
             assetId,
+            gpuFallbackReason,
+            failureStage,
+            cacheNotice,
           }))
         } else if (data.type === 'complete') {
-          window.clearTimeout(bootTimer)
+          clearBootTimer()
+          workerReadyRef.current = true
           const words: RawWordChunk[] = data.words
           const silences = detectSilences(
             currentAnalysis.rmsDb,
@@ -948,36 +1124,101 @@ export default function App() {
               [assetId]: { ...target, rawWords: words, tokens: merged },
             }
           })
-          setTranscription((prev) => ({
-            ...prev,
+          const timestampWarning = data.usedApproximateTimestamps
+            ? 'Segment-level timestamps were used for at least one slice; word cut boundaries may be approximate.'
+            : undefined
+          setTranscription({
             status: 'done',
             percent: 100,
             message: `Transcribed ${words.length} words locally`,
+            requestedDevice: selectedDevice,
             device: data.device,
+            adapterLabel: data.adapterLabel ?? null,
+            workerReused: Boolean(data.workerReused),
             assetId,
-          }))
+            gpuFallbackReason,
+            failureStage,
+            timestampWarning,
+            cacheNotice,
+          })
           showToast(`Transcribed ${words.length} words offline!`)
         } else if (data.type === 'error') {
-          window.clearTimeout(bootTimer)
-          if (resolvedDevice === 'webgpu') {
+          clearBootTimer()
+          const errStage: TranscriptionProgress['failureStage'] =
+            data.stage || 'inference'
+          const errMsg: string = data.message || 'Transcription failed'
+          const completedSlices: number =
+            typeof data.completedSlices === 'number'
+              ? data.completedSlices
+              : startSliceIndex
+          const partialWords: RawWordChunk[] = Array.isArray(data.partialWords)
+            ? data.partialWords
+            : priorWords
+
+          // Never mislabel model download / network errors as GPU failures
+          if (data.isNetworkError || errStage === 'model-download') {
             terminateWorker()
-            showToast('WebGPU disconnected — retrying cleanly on CPU (WASM)...')
-            setComputeDevice('wasm')
-            runWhisper(
+            setTranscription({
+              status: 'error',
+              percent: 0,
+              requestedDevice: selectedDevice,
+              device: resolvedDevice,
+              failureStage: 'model-download',
               assetId,
-              selectedModel,
-              'wasm',
-              data.message || 'WebGPU device lost'
-            )
+              message: `Model download failed: ${errMsg}`,
+            })
             return
+          }
+
+          if (resolvedDevice === 'webgpu') {
+            // Allow at most 1 fresh-worker WebGPU retry only for mid-run loss after completed slices
+            const isMidRunLoss =
+              completedSlices > 0 &&
+              !options?.midRunGpuRetried &&
+              errStage !== 'adapter-probe' &&
+              errStage !== 'session-create' &&
+              errStage !== 'first-inference'
+            if (isMidRunLoss) {
+              terminateWorker()
+              showToast('WebGPU interrupted mid-run — retrying once on a fresh GPU worker…')
+              void runWhisper(assetId, selectedModel, selectedDevice, {
+                forceBackend: 'webgpu',
+                startSliceIndex: completedSlices,
+                priorWords: partialWords,
+                midRunGpuRetried: true,
+              })
+              return
+            }
+
+            void fallbackToWasm(errMsg, errStage, completedSlices, partialWords)
+            return
+          }
+
+          if (data.chainPoisoned || errStage === 'timeout' || errStage === 'session-create') {
+            terminateWorker()
           }
           setTranscription({
             status: 'error',
             percent: 0,
+            requestedDevice: selectedDevice,
+            device: resolvedDevice,
+            failureStage: errStage,
             assetId,
-            message: data.message || 'Transcription failed',
+            message: errMsg,
           })
         }
+      }
+
+      if (canReuseWorker) {
+        worker.postMessage({
+          type: 'transcribe',
+          jobId: currentJobId,
+          audio: currentAnalysis.pcm16k,
+          modelId: selectedModel,
+          device: resolvedDevice,
+          startSliceIndex,
+          priorWords,
+        })
       }
     },
     [silence, terminateWorker, showToast]
@@ -1926,10 +2167,12 @@ export default function App() {
         {draftError && <div role="alert" className="fixed top-2 left-2 z-50 bg-amber-200 text-black p-2 text-xs">{draftError}</div>}
         <LandingDropzone
           onSelectFiles={(files) => {
+            setSessionDraftSavedAt(null)
             setLeftTab('media')
             void importMediaFiles(files, false)
           }}
           onNewTimeline={() => {
+            setSessionDraftSavedAt(null)
             setLeftTab('media')
             setInStudio(true)
           }}
@@ -2054,6 +2297,7 @@ export default function App() {
               terminateWorker()
               setIsPlaying(false)
               flushDraft()
+              setSessionDraftSavedAt(null)
               setInStudio(false)
             }}
             className="p-2 rounded-md border border-[#2A2A34] bg-black/70 hover:border-white text-zinc-300 hover:text-white transition-colors cursor-pointer"
@@ -2074,9 +2318,9 @@ export default function App() {
           <span className="text-[#3A3A46]">/</span>
           <span className="font-mono-tech text-xs text-zinc-200 truncate max-w-[180px] sm:max-w-xs">
             Timeline 01 ({videoClips.length}V • {audioClips.length}A)
-            {preferences.autoSaveDrafts && autosaveDraft && !draftError && (
+            {preferences.autoSaveDrafts && sessionDraftSavedAt !== null && !draftError && (
               <span className="block text-[10px] text-zinc-400">
-                Last draft {new Date(autosaveDraft.savedAt).toLocaleTimeString()}
+                Last draft {new Date(sessionDraftSavedAt).toLocaleTimeString()}
               </span>
             )}
           </span>
@@ -2138,7 +2382,15 @@ export default function App() {
             </button>
           )}
           <span className="hidden md:inline-block rounded-md font-mono-tech text-[10px] uppercase tracking-widest text-zinc-300 bg-black/70 border border-[#2A2A34] px-2.5 py-1">
-            {computeDevice === 'webgpu' ? 'GPU BETA' : 'CPU STABLE'}
+            {transcription.device === 'webgpu'
+              ? `WEBGPU${transcription.adapterLabel && transcription.adapterLabel !== 'unknown' ? ` · ${transcription.adapterLabel}` : ''}`
+              : transcription.device === 'wasm'
+                ? 'CPU WASM'
+                : computeDevice === 'auto'
+                  ? 'AUTO'
+                  : computeDevice === 'webgpu'
+                    ? 'GPU PREFERRED'
+                    : 'CPU'}
           </span>
           <button
             type="button"
@@ -2374,9 +2626,26 @@ export default function App() {
                 computeDevice={computeDevice}
                 onModelChange={setModelId}
                 onComputeDeviceChange={setComputeDevice}
+                onSwitchToAuto={() => {
+                  handlePreferencesChange({
+                    ...preferences,
+                    defaultComputeDevice: 'auto',
+                  })
+                  showToast('Switched compute engine to Auto (WebGPU preferred)')
+                }}
+                onUseWebGpuNow={() => {
+                  if (resolvedTranscriptAssetId) {
+                    void runWhisperTranscription(
+                      resolvedTranscriptAssetId,
+                      modelId,
+                      computeDevice,
+                      { forceBackend: 'webgpu' }
+                    )
+                  }
+                }}
                 onStartTranscribe={() => {
                   if (resolvedTranscriptAssetId) {
-                    runWhisperTranscription(
+                    void runWhisperTranscription(
                       resolvedTranscriptAssetId,
                       modelId,
                       computeDevice

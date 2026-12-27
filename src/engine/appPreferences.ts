@@ -27,7 +27,7 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   reduceMotion: false,
   autoSaveDrafts: true,
   defaultModelId: 'onnx-community/whisper-base.en_timestamped',
-  defaultComputeDevice: 'wasm',
+  defaultComputeDevice: 'auto',
   defaultExportResolution: 'source',
   defaultExportFps: 30,
 }
@@ -73,7 +73,11 @@ export function loadAppPreferences(): AppPreferences {
           ? parsed.defaultModelId
           : DEFAULT_APP_PREFERENCES.defaultModelId,
       defaultComputeDevice:
-        parsed.defaultComputeDevice === 'webgpu' ? 'webgpu' : 'wasm',
+        parsed.defaultComputeDevice === 'webgpu' ||
+        parsed.defaultComputeDevice === 'wasm' ||
+        parsed.defaultComputeDevice === 'auto'
+          ? parsed.defaultComputeDevice
+          : DEFAULT_APP_PREFERENCES.defaultComputeDevice,
       defaultExportResolution:
         parsed.defaultExportResolution &&
         VALID_RESOLUTIONS.includes(parsed.defaultExportResolution)
@@ -156,6 +160,52 @@ export async function clearLocalModelCache(): Promise<boolean> {
     return await window.caches.delete('transformers-cache')
   } catch {
     return false
+  }
+}
+
+export interface ModelBackendCacheStatus {
+  supported: boolean
+  wasmCached: boolean
+  webgpuCached: boolean
+}
+
+/**
+ * Checks whether complete ONNX weights for a specific Whisper model & backend
+ * are already stored in `transformers-cache`, avoiding surprise downloads.
+ */
+export async function inspectModelBackendCache(
+  modelId: WhisperModelId
+): Promise<ModelBackendCacheStatus> {
+  if (typeof window === 'undefined' || !('caches' in window)) {
+    return { supported: false, wasmCached: false, webgpuCached: false }
+  }
+  try {
+    const hasCache = await window.caches.has('transformers-cache')
+    if (!hasCache) {
+      return { supported: true, wasmCached: false, webgpuCached: false }
+    }
+    const cache = await window.caches.open('transformers-cache')
+    const keys = await cache.keys()
+    const modelUrls = keys
+      .map((req) => req.url)
+      .filter((url) => url.includes(modelId))
+
+    const hasFile = (suffix: string) =>
+      modelUrls.some((url) => {
+        const clean = url.split('?')[0]
+        return clean.endsWith(suffix)
+      })
+
+    const wasmCached =
+      hasFile('/onnx/encoder_model_quantized.onnx') &&
+      hasFile('/onnx/decoder_model_merged_quantized.onnx')
+    const webgpuCached =
+      hasFile('/onnx/encoder_model.onnx') &&
+      hasFile('/onnx/decoder_model_merged_q4.onnx')
+
+    return { supported: true, wasmCached, webgpuCached }
+  } catch {
+    return { supported: true, wasmCached: false, webgpuCached: false }
   }
 }
 

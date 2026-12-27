@@ -172,7 +172,7 @@ export function buildFcpxml(
     const node = `          <asset-clip name="${xmlAttribute(assets[seg.assetId].name)} #${i + 1}" ref="${refs.get(seg.assetId)}" offset="${time(cursor)}" start="${time(start)}" duration="${time(frames)}">${retimed ? timeMap(seg, frames, fps) : ''}</asset-clip>`
     cursor = end
     return node
-  })
+  }).filter(Boolean)
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE fcpxml>
 <fcpxml version="1.9">

@@ -388,8 +388,9 @@ export function SettingsModal({
                       }
                       className="w-full rounded-md bg-[#0A0A0E] border border-[#2A2A34] px-2.5 py-2 font-mono-tech text-[11px] text-[#C6FF34] focus:outline-none focus:border-[#C6FF34]"
                     >
-                      <option value="wasm">CPU — Stable (Default)</option>
-                      <option value="webgpu">GPU — WebGPU (Beta)</option>
+                      <option value="auto">Auto — WebGPU Preferred (Default)</option>
+                      <option value="webgpu">GPU — WebGPU</option>
+                      <option value="wasm">CPU — WASM (Stable)</option>
                     </select>
                   </label>
                 </div>

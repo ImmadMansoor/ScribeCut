@@ -213,23 +213,31 @@ export async function saveProjectAutosaveDraft(project: ScribeCutProjectFile): P
   try { localStorage.removeItem(AUTOSAVE_STORAGE_KEY) } catch { /* storage disabled */ }
 }
 
+function readLegacyLocalDraft(): ScribeCutProjectFile | null {
+  try {
+    const legacy = localStorage.getItem(AUTOSAVE_STORAGE_KEY)
+    return legacy ? parseProjectJson(legacy) : null
+  } catch {
+    return null
+  }
+}
+
 export async function loadProjectAutosaveDraft(): Promise<ScribeCutProjectFile | null> {
   let draft: ScribeCutProjectFile | null
   try {
     draft = await draftTransaction('read')
   } catch (error) {
-    const legacy = localStorage.getItem(AUTOSAVE_STORAGE_KEY)
-    if (legacy) return parseProjectJson(legacy)
+    const legacy = readLegacyLocalDraft()
+    if (legacy) return legacy
     throw error
   }
   if (draft) return draft
-  const legacy = localStorage.getItem(AUTOSAVE_STORAGE_KEY)
-  return legacy ? parseProjectJson(legacy) : null
+  return readLegacyLocalDraft()
 }
 
 export async function clearProjectAutosaveDraft(): Promise<void> {
   await draftTransaction('clear')
-  localStorage.removeItem(AUTOSAVE_STORAGE_KEY)
+  try { localStorage.removeItem(AUTOSAVE_STORAGE_KEY) } catch { /* storage disabled */ }
 }
 
 /**

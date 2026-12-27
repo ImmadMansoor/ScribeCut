@@ -3,7 +3,6 @@ import {
   Check,
   Copy,
   Cpu,
-  Download,
   EyeOff,
   FileUp,
   HelpCircle,
@@ -20,11 +19,9 @@ import {
 } from 'lucide-react'
 import type { CSSProperties } from 'react'
 import { useEffect, useRef, useState } from 'react'
-import { downloadBlob } from '../engine/exporters'
 import {
-  buildWindowsGpuHelperScript,
   probeWebGpuAdapter,
-  WINDOWS_GPU_POWERSHELL_SNIPPET,
+  WINDOWS_GPU_SETTINGS_CMD,
 } from '../engine/gpuDiagnostics'
 import { formatTime } from '../engine/timeline'
 import type {
@@ -50,6 +47,8 @@ interface TranscriptEditorProps {
   computeDevice: ComputeDevice
   onModelChange: (modelId: WhisperModelId) => void
   onComputeDeviceChange: (device: ComputeDevice) => void
+  onSwitchToAuto?: () => void
+  onUseWebGpuNow?: () => void
   onStartTranscribe: () => void
   onCancelTranscribe: () => void
   onImportSrt: (file: File) => void
@@ -171,6 +170,8 @@ export function TranscriptEditor({
   computeDevice,
   onModelChange,
   onComputeDeviceChange,
+  onSwitchToAuto,
+  onUseWebGpuNow,
   onStartTranscribe,
   onCancelTranscribe,
   onImportSrt,
@@ -196,7 +197,12 @@ export function TranscriptEditor({
   const [copiedCmd, setCopiedCmd] = useState(false)
 
   useEffect(() => {
-    if (computeDevice === 'webgpu' || showGpuGuide || transcription.gpuFallbackReason) {
+    if (
+      computeDevice === 'auto' ||
+      computeDevice === 'webgpu' ||
+      showGpuGuide ||
+      transcription.gpuFallbackReason
+    ) {
       let cancelled = false
       probeWebGpuAdapter().then((info) => {
         if (!cancelled) setGpuInfo(info)
@@ -229,16 +235,8 @@ export function TranscriptEditor({
     setEditingId(null)
   }
 
-  const handleDownloadGpuHelper = () => {
-    const script = buildWindowsGpuHelperScript()
-    downloadBlob(
-      new Blob([script], { type: 'text/plain;charset=utf-8' }),
-      'scribecut-windows-gpu-helper.bat'
-    )
-  }
-
   const handleCopyGpuCommand = () => {
-    navigator.clipboard?.writeText(WINDOWS_GPU_POWERSHELL_SNIPPET).catch(() => {})
+    navigator.clipboard?.writeText(WINDOWS_GPU_SETTINGS_CMD).catch(() => {})
     setCopiedCmd(true)
     setTimeout(() => setCopiedCmd(false), 2000)
   }
@@ -404,28 +402,86 @@ export function TranscriptEditor({
               Compute Engine
             </span>
             <select
+              aria-label="Compute Engine"
               value={computeDevice}
               disabled={isBusy}
               onChange={(e) => onComputeDeviceChange(e.target.value as ComputeDevice)}
               className="w-full rounded-md bg-[#0A0A0E] border border-[#2A2A34] px-2 py-1.5 font-mono-tech text-[10px] text-[#C6FF34] focus:outline-none focus:border-[#C6FF34]"
             >
-              <option value="wasm">CPU — Stable (Default)</option>
-              <option value="webgpu">GPU — WebGPU (Beta)</option>
+              <option value="auto">Auto — WebGPU Preferred</option>
+              <option value="webgpu">GPU — WebGPU</option>
+              <option value="wasm">CPU — WASM (Stable)</option>
             </select>
           </label>
         </div>
 
-        {/* GPU Beta Notice */}
-        {computeDevice === 'webgpu' && (
-          <div className="border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 space-y-1.5">
+        {/* One-click upgrade prompt for existing CPU profiles */}
+        {computeDevice === 'wasm' && onSwitchToAuto && (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-[#2A2A34] bg-[#0D0D12] px-2.5 py-1.5 text-[10px] text-zinc-300">
+            <span>Using saved CPU mode.</span>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={onSwitchToAuto}
+              className="font-mono-tech text-[10px] uppercase text-[#C6FF34] hover:underline disabled:opacity-40 cursor-pointer shrink-0"
+            >
+              Switch to Auto (GPU)
+            </button>
+          </div>
+        )}
+
+        {/* Active Session / Browser Adapter Status */}
+        {(computeDevice === 'auto' || computeDevice === 'webgpu' || transcription.device) && (
+          <div className="border border-[#2A2A34] bg-[#0B0B10] px-2.5 py-2 space-y-1.5 rounded-md">
             <div className="flex items-start justify-between gap-2">
-              <div className="flex items-start gap-1.5 text-[11px] text-amber-200 leading-snug">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-                <span>
-                  <strong>GPU (WebGPU) is in Beta.</strong> If your browser or laptop
-                  Hybrid Mode drops the GPU, ScribeCut will automatically fall back to{' '}
-                  <strong>CPU</strong>.
-                </span>
+              <div className="font-mono-tech text-[10px] text-zinc-300 space-y-0.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5" data-testid="transcription-backend-status">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      transcription.device === 'webgpu'
+                        ? 'bg-[#C6FF34]'
+                        : transcription.gpuFallbackReason
+                          ? 'bg-amber-400'
+                          : gpuInfo?.available
+                            ? 'bg-[#C6FF34]'
+                            : 'bg-zinc-500'
+                    }`}
+                  />
+                  {transcription.status === 'done' && transcription.device === 'webgpu' ? (
+                    <span>
+                      Active: <strong className="text-white">WebGPU session succeeded</strong>
+                      {transcription.adapterLabel && transcription.adapterLabel !== 'unknown'
+                        ? ` (${transcription.adapterLabel})`
+                        : ''}
+                      {transcription.workerReused ? ' · Warm session' : ''}
+                    </span>
+                  ) : transcription.device === 'webgpu' ? (
+                    <span>
+                      Active: <strong className="text-white">WebGPU</strong>
+                      {transcription.adapterLabel && transcription.adapterLabel !== 'unknown'
+                        ? ` (${transcription.adapterLabel})`
+                        : ''}
+                      {transcription.workerReused ? ' · Warm session' : ''}
+                    </span>
+                  ) : transcription.device === 'wasm' ? (
+                    <span>
+                      Active: <strong className="text-white">CPU (WASM)</strong>
+                      {transcription.workerReused ? ' · Warm session' : ''}
+                    </span>
+                  ) : (
+                    <span>
+                      Browser adapter:{' '}
+                      <strong className="text-white">
+                        {gpuInfo ? gpuInfo.description : 'Checking…'}
+                      </strong>
+                    </span>
+                  )}
+                </div>
+                {transcription.status === 'done' && transcription.device === 'webgpu' && (
+                  <div className="text-[9px] text-zinc-400">
+                    ONNX Runtime may run individual unsupported ops on CPU.
+                  </div>
+                )}
               </div>
               <button
                 type="button"
@@ -433,42 +489,41 @@ export function TranscriptEditor({
                 className="font-mono-tech text-[10px] uppercase text-[#C6FF34] hover:underline inline-flex items-center gap-1 shrink-0 cursor-pointer"
               >
                 <HelpCircle className="w-3 h-3" />
-                {showGpuGuide ? 'Hide' : 'Setup'}
+                {showGpuGuide ? 'Hide' : 'GPU Guide'}
               </button>
             </div>
 
-            {gpuInfo && (
-              <div className="font-mono-tech text-[10px] text-zinc-300 flex flex-wrap items-center gap-1.5">
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    gpuInfo.available
-                      ? gpuInfo.isIntegratedLikely
-                        ? 'bg-amber-400'
-                        : 'bg-[#C6FF34]'
-                      : 'bg-rose-500'
-                  }`}
-                />
-                <span>
-                  Detected:{' '}
-                  <strong className="text-white">{gpuInfo.description}</strong>
-                </span>
-                {gpuInfo.isIntegratedLikely && (
-                  <span className="text-amber-300">
-                    (Integrated GPU — switch browser to dGPU in Windows Settings for max
-                    speed)
-                  </span>
+            {transcription.cacheNotice && (
+              <div className="flex flex-wrap items-center justify-between gap-2 font-mono-tech text-[10px] text-zinc-300 bg-black/60 border border-[#2A2A34] px-2 py-1">
+                <span>{transcription.cacheNotice}</span>
+                {onUseWebGpuNow && transcription.device === 'wasm' && !transcription.gpuFallbackReason && (
+                  <button
+                    type="button"
+                    disabled={isBusy || !canTranscribe}
+                    onClick={onUseWebGpuNow}
+                    className="text-[#C6FF34] hover:underline uppercase font-bold disabled:opacity-40 cursor-pointer shrink-0"
+                  >
+                    Use GPU now
+                  </button>
                 )}
+              </div>
+            )}
+
+            {transcription.timestampWarning && (
+              <div className="flex items-start gap-1.5 font-mono-tech text-[10px] text-amber-200 bg-amber-500/10 border border-amber-500/30 px-2 py-1">
+                <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0 mt-0.5" />
+                <span>{transcription.timestampWarning}</span>
               </div>
             )}
           </div>
         )}
 
-        {/* GPU Diagnostics & Setup Helper (auto-opens on GPU failure/fallback or click) */}
+        {/* GPU Diagnostics & Windows Graphics Settings Guide (no scripts or registry edits) */}
         {gpuGuideVisible && (
           <div className="border border-[#7F3AED] bg-[#7F3AED]/10 p-2.5 space-y-2 text-[11px] text-zinc-200">
             <div className="flex items-center justify-between gap-2">
               <span className="font-display font-bold text-xs uppercase text-white">
-                GPU Connection Checklist
+                Windows GPU Setup Guide
               </span>
               <button
                 type="button"
@@ -480,8 +535,13 @@ export function TranscriptEditor({
             </div>
 
             {transcription.gpuFallbackReason && (
-              <div className="font-mono-tech text-[10px] text-amber-300 bg-black/60 border border-amber-500/30 px-2 py-1">
-                GPU failed ({transcription.gpuFallbackReason}) — fell back safely to CPU.
+              <div
+                data-testid="gpu-fallback-banner"
+                className="font-mono-tech text-[10px] text-amber-300 bg-black/60 border border-amber-500/30 px-2 py-1"
+              >
+                WebGPU fallback
+                {transcription.failureStage ? ` [${transcription.failureStage}]` : ''}:{' '}
+                {transcription.gpuFallbackReason}. Ran cleanly on CPU (your selector was kept unchanged).
               </div>
             )}
 
@@ -492,34 +552,21 @@ export function TranscriptEditor({
                 <strong>Use graphics acceleration when available</strong>.
               </li>
               <li>
-                Open <strong>Windows Settings → System → Display → Graphics</strong> and
-                set your browser to <strong>High Performance GPU</strong>.
-              </li>
-              <li>
-                On <strong>Lenovo / Asus laptops</strong> with Hybrid Mode: browsers
-                cannot toggle firmware MUX switches directly — switch to{' '}
-                <strong>dGPU / Performance Mode</strong> inside{' '}
-                <strong>Lenovo Vantage</strong> or <strong>Armoury Crate</strong> if your
-                dedicated GPU still isn&apos;t detected.
+                On Windows hybrid laptops, integrated graphics (e.g. Intel UHD) already work
+                with WebGPU. To optionally route your whole browser to a dedicated GPU, open{' '}
+                <strong>Windows Settings → System → Display → Graphics</strong>, set your
+                browser to <strong>High performance</strong>, and restart the browser.
               </li>
             </ol>
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
                 type="button"
-                onClick={handleDownloadGpuHelper}
-                className="px-2.5 py-1 bg-[#C6FF34] hover:bg-white text-black font-mono-tech text-[10px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Download className="w-3 h-3" />
-                Windows GPU Helper (.bat)
-              </button>
-              <button
-                type="button"
                 onClick={handleCopyGpuCommand}
                 className="px-2.5 py-1 border border-[#2E2E3A] bg-black hover:border-white text-zinc-200 font-mono-tech text-[10px] uppercase inline-flex items-center gap-1 cursor-pointer"
               >
                 {copiedCmd ? <Check className="w-3 h-3 text-[#C6FF34]" /> : <Copy className="w-3 h-3" />}
-                {copiedCmd ? 'Copied!' : 'Copy Settings Cmd'}
+                {copiedCmd ? 'Copied!' : 'Copy Graphics Settings Cmd'}
               </button>
             </div>
           </div>
