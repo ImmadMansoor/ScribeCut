@@ -3,12 +3,14 @@ import type { GpuAdapterInfo } from '../types/editor'
 interface GpuAdapterLike {
   isFallbackAdapter?: boolean
   info?: {
+    isFallbackAdapter?: boolean
     vendor?: string
     architecture?: string
     description?: string
     device?: string
   }
   requestAdapterInfo?: () => Promise<{
+    isFallbackAdapter?: boolean
     vendor?: string
     architecture?: string
     description?: string
@@ -87,7 +89,7 @@ export async function probeWebGpuAdapter(): Promise<GpuAdapterInfo> {
 
     const combined = `${vendor} ${architecture} ${device} ${rawDesc}`.toLowerCase()
     const isFallbackAdapter =
-      Boolean(adapter.isFallbackAdapter) || isSoftwareAdapterText(combined)
+      Boolean(rawInfo?.isFallbackAdapter || adapter.isFallbackAdapter) || isSoftwareAdapterText(combined)
     const isIntegratedLikely =
       combined.includes('intel') ||
       combined.includes('uhd') ||

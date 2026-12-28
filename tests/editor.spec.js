@@ -190,11 +190,12 @@ test('legacy CPU profile switches to Auto, reuses warm worker, recovers from ses
     localStorage.setItem('scribecut.preferences.v1', JSON.stringify({
       defaultComputeDevice: 'wasm',
     }))
+    window.__probes = 0
     // Expose a non-fallback browser WebGPU adapter so Auto selects WebGPU
     Object.defineProperty(navigator, 'gpu', {
       configurable: true,
       value: {
-        requestAdapter: async () => ({
+        requestAdapter: async () => (++window.__probes, {
           isFallbackAdapter: false,
           info: { vendor: 'intel', architecture: 'gen-9', device: '', description: '' },
         }),
@@ -215,6 +216,17 @@ test('legacy CPU profile switches to Auto, reuses warm worker, recovers from ses
         if (msg.type !== 'transcribe') return
         const reused = this.completedJobs > 0
         window.__workerLog.jobs.push({ workerId: this.id, device: msg.device, reused, startSliceIndex: msg.startSliceIndex ?? 0 })
+        if (window.__workerLog.interrupt && msg.device === 'webgpu') {
+          const lost = window.__workerLog.interrupt === 'loss'
+          window.__workerLog.interrupt = null
+          this.onmessage({ data: {
+            type: 'error', jobId: msg.jobId, device: 'webgpu', stage: 'inference',
+            deviceLostReason: lost ? 'unknown' : undefined, chainPoisoned: true,
+            completedSlices: 1, partialWords: [{ text: 'Hello', start: 0.2, end: 0.7 }],
+            usedApproximateTimestamps: true, message: 'Simulated interruption',
+          } })
+          return
+        }
         if (window.__workerLog.forceNextDownloadFail) {
           window.__workerLog.forceNextDownloadFail = false
           setTimeout(() => {
@@ -266,8 +278,8 @@ test('legacy CPU profile switches to Auto, reuses warm worker, recovers from ses
               device: msg.device,
               adapterLabel: msg.device === 'webgpu' ? 'intel · gen-9' : null,
               workerReused: reused,
-              usedApproximateTimestamps: false,
-              words,
+              usedApproximateTimestamps: Boolean(msg.priorApproximate),
+              words: msg.startSliceIndex ? [...msg.priorWords, words[1]] : words,
             },
           })
         }, 20)
@@ -296,9 +308,14 @@ test('legacy CPU profile switches to Auto, reuses warm worker, recovers from ses
   await expect(page.getByTestId('transcription-backend-status')).toContainText('WebGPU session succeeded (intel · gen-9)')
   await expect(page.getByTestId('transcription-backend-status')).not.toContainText('Warm session')
 
+  // A loaded model remains usable offline without re-probing or reading the disk cache.
+  const probes = await page.evaluate(() => window.__probes)
+  await page.context().setOffline(true)
   // Job 2: reuses the exact same healthy worker
   await page.getByRole('button', { name: /Re-Transcribe/i }).click()
   await expect(page.getByTestId('transcription-backend-status')).toContainText('Warm session')
+  await page.context().setOffline(false)
+  expect(await page.evaluate(() => window.__probes)).toBe(probes)
   const afterJob2 = await page.evaluate(() => window.__workerLog)
   expect(afterJob2.created).toBe(1)
   expect(afterJob2.jobs.map(j => [j.workerId, j.device, j.reused])).toEqual([
@@ -306,7 +323,39 @@ test('legacy CPU profile switches to Auto, reuses warm worker, recovers from ses
     [1, 'webgpu', true],
   ])
 
-  // Job 3: forced WebGPU session failure recovers on a fresh CPU worker without changing selector or duplicating words
+  // A model change on the same backend must start a new session.
+  await page.locator('#sc-transcriber-select').selectOption({ index: 1 })
+  await page.getByRole('button', { name: /Re-Transcribe/i }).click()
+  await expect.poll(() => page.evaluate(() => window.__workerLog.jobs.length)).toBe(3)
+  await expect(page.getByTestId('transcription-backend-status')).toContainText('WebGPU session succeeded')
+  await expect(page.getByTestId('transcription-backend-status')).not.toContainText('Warm session')
+  expect(await page.evaluate(() => window.__workerLog.created)).toBe(2)
+
+  // Only a real mid-run device loss earns a second GPU attempt.
+  await page.evaluate(() => { window.__workerLog.interrupt = 'loss' })
+  await page.getByRole('button', { name: /Re-Transcribe/i }).click()
+  await expect(page.getByText(/Some word timings were estimated/)).toBeVisible()
+  expect(await page.evaluate(() => window.__workerLog.jobs.at(-1))).toMatchObject({
+    workerId: 3, device: 'webgpu', startSliceIndex: 1,
+  })
+  await expect(page.getByText('Hello')).toHaveCount(1)
+
+  // A non-device rejection after partial progress goes directly to CPU.
+  await page.evaluate(() => { window.__workerLog.interrupt = 'session' })
+  await page.getByRole('button', { name: /Re-Transcribe/i }).click()
+  await expect(page.getByTestId('gpu-fallback-banner')).toContainText('Completed on CPU')
+  await expect(page.getByText(/Some word timings were estimated/)).toBeVisible()
+  expect(await page.evaluate(() => window.__workerLog.jobs.at(-1))).toMatchObject({
+    workerId: 4, device: 'wasm', startSliceIndex: 1,
+  })
+  await expect(page.getByText('Hello')).toHaveCount(1)
+  await page.getByRole('button', { name: /Re-Transcribe/i }).click()
+  await expect(page.getByTestId('transcription-backend-status')).toContainText('Warm session')
+  await expect(page.getByTestId('transcription-backend-status')).toContainText('CPU')
+  await page.getByRole('button', { name: /Use GPU now/i }).click()
+  await expect(page.getByTestId('transcription-backend-status')).toContainText('WebGPU session succeeded')
+
+  // A forced WebGPU session failure recovers on a fresh CPU worker without changing selector or duplicating words
   await page.evaluate(() => { window.__workerLog.forceNextGpuSessionFail = true })
   await page.getByRole('button', { name: /Re-Transcribe/i }).click()
   await expect(page.getByTestId('gpu-fallback-banner')).toContainText('[first-inference]')
@@ -315,10 +364,10 @@ test('legacy CPU profile switches to Auto, reuses warm worker, recovers from ses
   await expect(page.getByText('Hello')).toHaveCount(1)
   await expect(page.getByText('world')).toHaveCount(1)
   const afterJob3 = await page.evaluate(() => window.__workerLog)
-  expect(afterJob3.created).toBe(2)
-  expect(afterJob3.jobs.at(-1)).toMatchObject({ workerId: 2, device: 'wasm', reused: false })
+  expect(afterJob3.created).toBe(6)
+  expect(afterJob3.jobs.at(-1)).toMatchObject({ workerId: 6, device: 'wasm', reused: false })
 
-  // Job 4: model download error is NOT mislabeled as a GPU fallback and keeps selector unchanged
+  // A model download error is NOT mislabeled as a GPU fallback and keeps selector unchanged
   await page.evaluate(() => { window.__workerLog.forceNextDownloadFail = true })
   await page.getByRole('button', { name: /Re-Transcribe/i }).click()
   await expect(page.getByText(/Model download failed: Failed to fetch model weights/i)).toBeVisible()
@@ -358,4 +407,78 @@ test('corrupted legacy localStorage does not block IndexedDB draft and new timel
     const s = await import('/src/engine/projectStorage.ts')
     await s.clearProjectAutosaveDraft()
   })
+})
+
+
+test('timestamp estimates, software adapters and partial caches are distinguished', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { extractTimedWordsFromChunks } = await import('/src/engine/transcriptPostProcess.ts')
+    const { inspectModelBackendCache } = await import('/src/engine/appPreferences.ts')
+    const { probeWebGpuAdapter } = await import('/src/engine/gpuDiagnostics.ts')
+    const estimate = chunks => {
+      let flagged = false
+      const words = extractTimedWordsFromChunks(chunks, 'I agree', { start: 0, end: 3 }, 3, true,
+        () => { flagged = true })
+      return [words.length, flagged]
+    }
+    Object.defineProperty(navigator, 'gpu', { value: {
+      requestAdapter: async () => ({ info: { isFallbackAdapter: true } }),
+    } })
+    const id = 'onnx-community/whisper-base.en_timestamped'
+    const cache = await caches.open('transformers-cache')
+    const put = (model, file) => cache.put('/' + model + '/resolve/main/onnx/' + file, new Response('test'))
+    await put(id, 'encoder_model.onnx')
+    await put(id + '-other', 'decoder_model_merged_q4.onnx')
+    const partial = await inspectModelBackendCache(id)
+    await put(id, 'decoder_model_merged_q4.onnx')
+    return [
+      estimate([]), estimate([{ text: 'yes', timestamp: [0, null] }]),
+      estimate([{ text: 'yes', timestamp: [0, 1] }]),
+      (await probeWebGpuAdapter()).available, partial.webgpuCached,
+      (await inspectModelBackendCache(id)).webgpuCached,
+    ]
+  })
+  expect(result).toEqual([[2, true], [1, true], [1, false], false, false, true])
+})
+
+test('Script prepares cached weights without audio and a click joins the pending worker', async ({ page }, info) => {
+  const file = info.outputPath('prepare.webm')
+  execFileSync('ffmpeg', [
+    '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=320x180:r=5:d=2',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=16000:duration=2',
+    '-c:v', 'libvpx', '-deadline', 'realtime', '-c:a', 'libopus', file,
+  ])
+  await page.evaluate(async () => {
+    const cache = await caches.open('transformers-cache')
+    for (const file of ['encoder_model_quantized.onnx', 'decoder_model_merged_quantized.onnx']) {
+      await cache.put('/onnx-community/whisper-base.en_timestamped/resolve/main/onnx/' + file, new Response('cached'))
+    }
+    window.jobs = []
+    window.Worker = class {
+      constructor() {
+        window.jobs.push('created')
+        setTimeout(() => this.onmessage({ data: { type: 'ready' } }), 0)
+      }
+      postMessage(msg) {
+        window.jobs.push([msg.type, msg.device, Boolean(msg.audio)])
+        if (msg.type === 'prepare') {
+          window.finishPreparation = () => this.onmessage({ data: { type: 'prepared' } })
+        } else {
+          this.onmessage({ data: { type: 'complete', jobId: msg.jobId,
+            words: [], device: msg.device, workerReused: true } })
+        }
+      }
+      terminate() { window.jobs.push('terminated') }
+    }
+  })
+  await page.locator('input[accept="video/*,audio/*"]').first().setInputFiles(file)
+  await page.getByRole('button', { name: /script/i }).click()
+  await page.waitForFunction(() => Boolean(window.finishPreparation))
+  await page.getByRole('button', { name: /Transcribe AI/i }).click()
+  await expect(page.getByRole('button', { name: /^stop$/i })).toBeVisible()
+  await page.evaluate(() => window.finishPreparation())
+  await expect(page.getByTestId('transcription-backend-status')).toContainText('Warm session')
+  expect(await page.evaluate(() => window.jobs)).toEqual([
+    'created', ['prepare', 'wasm', false], ['transcribe', 'wasm', true],
+  ])
 })

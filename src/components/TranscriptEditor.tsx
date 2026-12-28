@@ -241,7 +241,7 @@ export function TranscriptEditor({
     setTimeout(() => setCopiedCmd(false), 2000)
   }
 
-  const gpuGuideVisible = showGpuGuide || Boolean(transcription.gpuFallbackReason)
+  const gpuGuideVisible = showGpuGuide
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[#060608] overflow-hidden">
@@ -447,7 +447,11 @@ export function TranscriptEditor({
                             : 'bg-zinc-500'
                     }`}
                   />
-                  {transcription.status === 'done' && transcription.device === 'webgpu' ? (
+                  {transcription.status === 'error' ? (
+                    <span>Transcription failed</span>
+                  ) : transcription.status === 'loading-model' ? (
+                    <span>{transcription.device ? `Preparing ${transcription.device === 'webgpu' ? 'WebGPU' : 'CPU'}` : 'Checking transcriber…'}</span>
+                  ) : transcription.status === 'done' && transcription.device === 'webgpu' ? (
                     <span>
                       Active: <strong className="text-white">WebGPU session succeeded</strong>
                       {transcription.adapterLabel && transcription.adapterLabel !== 'unknown'
@@ -509,6 +513,19 @@ export function TranscriptEditor({
               </div>
             )}
 
+            {transcription.gpuFallbackReason && (
+              <div
+                data-testid="gpu-fallback-banner"
+                className="font-mono-tech text-[10px] text-amber-300 bg-black/60 border border-amber-500/30 px-2 py-1"
+              >
+                WebGPU fallback
+                {transcription.failureStage ? ` [${transcription.failureStage}]` : ''}:{' '}
+                {transcription.gpuFallbackReason}.
+                {transcription.status === 'done' && transcription.device === 'wasm'
+                  ? ' Completed on CPU. Your selection is unchanged.' : ''}
+              </div>
+            )}
+
             {transcription.timestampWarning && (
               <div className="flex items-start gap-1.5 font-mono-tech text-[10px] text-amber-200 bg-amber-500/10 border border-amber-500/30 px-2 py-1">
                 <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0 mt-0.5" />
@@ -533,17 +550,6 @@ export function TranscriptEditor({
                 CLOSE
               </button>
             </div>
-
-            {transcription.gpuFallbackReason && (
-              <div
-                data-testid="gpu-fallback-banner"
-                className="font-mono-tech text-[10px] text-amber-300 bg-black/60 border border-amber-500/30 px-2 py-1"
-              >
-                WebGPU fallback
-                {transcription.failureStage ? ` [${transcription.failureStage}]` : ''}:{' '}
-                {transcription.gpuFallbackReason}. Ran cleanly on CPU (your selector was kept unchanged).
-              </div>
-            )}
 
             <ol className="list-decimal list-inside space-y-1 text-[11px] text-zinc-300 leading-snug">
               <li>

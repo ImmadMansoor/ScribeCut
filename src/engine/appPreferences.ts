@@ -186,15 +186,8 @@ export async function inspectModelBackendCache(
     }
     const cache = await window.caches.open('transformers-cache')
     const keys = await cache.keys()
-    const modelUrls = keys
-      .map((req) => req.url)
-      .filter((url) => url.includes(modelId))
-
-    const hasFile = (suffix: string) =>
-      modelUrls.some((url) => {
-        const clean = url.split('?')[0]
-        return clean.endsWith(suffix)
-      })
+    const paths = new Set(keys.map(req => new URL(req.url).pathname))
+    const hasFile = (suffix: string) => paths.has('/' + modelId + '/resolve/main' + suffix)
 
     const wasmCached =
       hasFile('/onnx/encoder_model_quantized.onnx') &&

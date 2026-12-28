@@ -130,6 +130,7 @@ function getFriendlyModelName(modelId: string): string {
 }
 
 interface AdapterInfoLike {
+  isFallbackAdapter?: boolean
   vendor?: string
   architecture?: string
   device?: string
@@ -169,7 +170,7 @@ async function verifyWorkerWebGpuAvailable(): Promise<void> {
     })
   }
 
-  const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' })
+  const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null)
   if (!adapter) {
     throw makeStageError('No WebGPU adapter exposed to this worker.', 'adapter-probe', {
       isGpuError: true,
@@ -182,7 +183,7 @@ async function verifyWorkerWebGpuAvailable(): Promise<void> {
       ? await adapter.requestAdapterInfo().catch(() => undefined)
       : undefined)
   const combined = `${info?.vendor ?? ''} ${info?.architecture ?? ''} ${info?.device ?? ''} ${info?.description ?? ''}`
-  if (adapter.isFallbackAdapter || isSoftwareAdapterText(combined)) {
+  if (info?.isFallbackAdapter || adapter.isFallbackAdapter || isSoftwareAdapterText(combined)) {
     throw makeStageError(
       'Only a software fallback WebGPU adapter is available.',
       'adapter-probe',
@@ -210,6 +211,10 @@ async function inspectOrtWebGpuDevice(): Promise<string> {
   const dev = await rawDev
   if (!dev) return 'unknown'
 
+  if (dev.adapterInfo?.isFallbackAdapter || isSoftwareAdapterText(formatAdapterLabel(dev.adapterInfo) ?? '')) {
+    throw makeStageError('ONNX selected a software adapter.', 'adapter-probe', { isGpuError: true })
+  }
+
   if (!watchedDevices.has(dev)) {
     watchedDevices.add(dev)
     dev.lost?.then((info) => {
@@ -218,6 +223,7 @@ async function inspectOrtWebGpuDevice(): Promise<string> {
         message: info?.message || 'WebGPU device lost',
       }
       chainPoisoned = true
+      self.postMessage({ type: 'device-lost' })
     })
   }
   return formatAdapterLabel(dev.adapterInfo) ?? 'unknown'
@@ -271,7 +277,8 @@ function attachSessionTracker(pipe: Transcriber): SessionRunTracker {
 async function getPipeline(
   jobId: number,
   modelId: string,
-  targetDevice: 'webgpu' | 'wasm'
+  targetDevice: 'webgpu' | 'wasm',
+  cacheOnly = false
 ): Promise<{ pipe: Transcriber; reused: boolean; adapterLabel: string | null }> {
   if (chainPoisoned || activeDeviceLost) {
     throw makeStageError(
@@ -310,7 +317,6 @@ async function getPipeline(
   })
 
   const fileProgress = new Map<string, { loaded: number; total: number }>()
-  let sawDownloadActivity = false
 
   // Official Hugging Face Transformers.js dtype per backend:
   // - WASM (CPU): q8
@@ -325,6 +331,7 @@ async function getPipeline(
     pipe = await withTimeout(
       pipeline('automatic-speech-recognition', modelId, {
         device: targetDevice,
+        local_files_only: cacheOnly,
         dtype,
         progress_callback: (info: {
           status?: string
@@ -333,9 +340,6 @@ async function getPipeline(
           total?: number
           file?: string
         }) => {
-          if (info.status === 'download' || info.status === 'progress') {
-            sawDownloadActivity = true
-          }
           if (
             info.file &&
             typeof info.loaded === 'number' &&
@@ -391,7 +395,7 @@ async function getPipeline(
   } catch (err) {
     chainPoisoned = true
     const lost = getActiveDeviceLost()
-    const netErr = isLikelyNetworkError(err) || (sawDownloadActivity && !lost && isLikelyNetworkError(err))
+    const netErr = isLikelyNetworkError(err)
     const stage: TranscriptionFailureStage =
       (err as WorkerStageError)?.stage === 'timeout'
         ? 'timeout'
@@ -430,6 +434,7 @@ interface TranscribeRequest {
   language?: string
   startSliceIndex?: number
   priorWords?: TimedWord[]
+  priorApproximate?: boolean
 }
 
 type WhisperOutput = {
@@ -545,16 +550,16 @@ async function runSingleSlice(
     }
   }
 
-  return {
-    words: extractTimedWordsFromChunks(
-      output.chunks ?? [],
-      output.text,
-      span,
-      sliceDuration,
-      isWordLevel
-    ),
-    usedApproximateTimestamps: !isWordLevel,
-  }
+  let estimated = !isWordLevel
+  const words = extractTimedWordsFromChunks(
+    output.chunks ?? [],
+    output.text,
+    span,
+    sliceDuration,
+    isWordLevel,
+    () => { estimated = true }
+  )
+  return { words, usedApproximateTimestamps: estimated }
 }
 
 async function transcribeSpanSafely(
@@ -641,8 +646,26 @@ async function transcribeSpanSafely(
   }
 }
 
-self.addEventListener('message', async (event: MessageEvent<TranscribeRequest>) => {
+type PrepareRequest = Pick<TranscribeRequest, 'modelId' | 'device'> & { type: 'prepare' }
+
+self.addEventListener('message', async (event: MessageEvent<TranscribeRequest | PrepareRequest>) => {
   const msg = event.data
+  if (msg.type === 'prepare') {
+    // Transformers requires local models enabled for cache-only loading.
+    // This worker is discarded on any miss. Never fetch remote weights speculatively.
+    env.allowLocalModels = true
+    env.allowRemoteModels = false
+    try {
+      await getPipeline(0, msg.modelId, msg.device, true)
+      self.postMessage({ type: 'prepared' })
+    } catch {
+      self.postMessage({ type: 'prepare-failed' })
+    } finally {
+      env.allowLocalModels = false
+      env.allowRemoteModels = true
+    }
+    return
+  }
   if (msg.type !== 'transcribe') return
 
   const targetDevice = msg.device === 'webgpu' ? 'webgpu' : 'wasm'
@@ -652,7 +675,7 @@ self.addEventListener('message', async (event: MessageEvent<TranscribeRequest>) 
     ? [...msg.priorWords]
     : []
   let completedSlices = startSliceIndex
-  let usedApproximateTimestamps = false
+  let usedApproximateTimestamps = Boolean(msg.priorApproximate)
   let adapterLabel: string | null = cachedAdapterLabel
   let workerReused = false
 
@@ -728,6 +751,7 @@ self.addEventListener('message', async (event: MessageEvent<TranscribeRequest>) 
       deviceLostReason: stageErr.deviceLostReason || activeDeviceLost?.reason,
       completedSlices,
       partialWords: accumulatedWords,
+      usedApproximateTimestamps,
       message: err instanceof Error ? err.message : String(err),
     })
   }

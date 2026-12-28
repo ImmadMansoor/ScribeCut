@@ -238,7 +238,8 @@ export function extractTimedWordsFromChunks(
   fallbackText: string | undefined,
   span: SpeechSpan,
   sliceDuration: number,
-  isWordLevel: boolean
+  isWordLevel: boolean,
+  onEstimate?: () => void
 ): TimedWord[] {
   const words: TimedWord[] = []
 
@@ -248,6 +249,7 @@ export function extractTimedWordsFromChunks(
       .split(/\s+/)
       .filter((p) => p && !NON_SPEECH_ARTIFACT_RE.test(p))
     if (parts.length === 0) return
+    onEstimate?.()
     const totalChars = parts.reduce((acc, p) => acc + Math.max(1, p.length), 0)
     const dur = Math.max(0.08, end - start)
     let cursor = start
@@ -284,6 +286,10 @@ export function extractTimedWordsFromChunks(
     if (NON_SPEECH_ARTIFACT_RE.test(trimmed)) continue
 
     const relStart = typeof chunk.timestamp?.[0] === 'number' ? Math.max(0, chunk.timestamp[0]) : 0
+    const rawEnd = chunk.timestamp?.[1]
+    if (typeof rawEnd !== 'number' || !Number.isFinite(rawEnd) || rawEnd <= relStart) {
+      onEstimate?.()
+    }
     const nextRelStart =
       typeof rawChunks[i + 1]?.timestamp?.[0] === 'number'
         ? Math.max(relStart, rawChunks[i + 1].timestamp![0] as number)

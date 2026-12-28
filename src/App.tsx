@@ -30,6 +30,9 @@ import {
   saveAppPreferences,
   type AppPreferences,
 } from './engine/appPreferences'
+// Include the worker in the loaded app so a cached model can start after
+// the connection drops, even if this tab hasn't transcribed anything yet.
+import WhisperWorker from './workers/whisperWorker.ts?worker&inline'
 import { probeWebGpuAdapter } from './engine/gpuDiagnostics'
 import { analyzeMediaAudio, detectSilences } from './engine/audioAnalyzer'
 import { buildCaptionGroups } from './engine/captionRenderer'
@@ -352,7 +355,10 @@ export default function App() {
   )
 
   const workerRef = useRef<Worker | null>(null)
-  const workerReadyRef = useRef(false)
+  // Only a fully prepared or successfully completed session can be reused.
+  const warmModelRef = useRef<WhisperModelId | null>(null)
+  const warmModeRef = useRef<ComputeDevice | null>(null)
+  const preparationRef = useRef<{ done: Promise<void>; cancel: () => void } | null>(null)
   const workerDeviceRef = useRef<'webgpu' | 'wasm' | null>(null)
   const jobIdRef = useRef(0)
   const workspaceColRef = useRef<HTMLDivElement>(null)
@@ -399,11 +405,11 @@ export default function App() {
   }, [])
 
   const terminateWorker = useCallback(() => {
-    if (workerRef.current) {
-      workerRef.current.terminate()
-      workerRef.current = null
-    }
-    workerReadyRef.current = false
+    preparationRef.current?.cancel()
+    workerRef.current?.terminate()
+    workerRef.current = null
+    warmModelRef.current = null
+    warmModeRef.current = null
     workerDeviceRef.current = null
   }, [])
 
@@ -811,6 +817,74 @@ export default function App() {
     [pushHistory]
   )
 
+  // Release job handlers (and their audio buffers) while keeping only the loaded model.
+  const keepWarm = useCallback((worker: Worker, model: WhisperModelId, mode: ComputeDevice) => {
+    warmModelRef.current = model
+    warmModeRef.current = mode
+    const discard = () => { if (workerRef.current === worker) terminateWorker() }
+    worker.onmessage = ({ data }) => { if (data.type === 'device-lost') discard() }
+    worker.onerror = discard
+  }, [terminateWorker])
+
+  // Hide cached model startup behind time spent in Script. Do not download
+  // weights, process audio, or replace a working session in the background.
+  const canPrepare = inStudio && leftTab === 'transcript' && Boolean(activeTranscriptAsset?.analysis)
+  useEffect(() => {
+    if (!canPrepare || workerRef.current) return
+    const generation = jobIdRef.current
+    let cancelled = false
+    let release: (() => void) | undefined
+    const prepare = async () => {
+      const cache = await inspectModelBackendCache(modelId)
+      const device = computeDevice === 'auto'
+        ? (cache.webgpuCached ? 'webgpu' : 'wasm') : computeDevice
+      if (!(device === 'webgpu' ? cache.webgpuCached : cache.wasmCached)) return
+      if (cancelled || generation !== jobIdRef.current || workerRef.current) return
+      const worker = new WhisperWorker()
+      workerRef.current = worker
+      workerDeviceRef.current = device
+      // Once claimed by a transcription job the worker belongs to that job.
+      release = () => {
+        if (workerRef.current === worker && jobIdRef.current === generation) terminateWorker()
+      }
+      let resolve: () => void
+      const done = new Promise<void>(r => { resolve = r })
+      const finish = (ready: boolean) => {
+        if (preparationRef.current?.done !== done) return
+        window.clearTimeout(timer)
+        preparationRef.current = null
+        if (ready) {
+          keepWarm(worker, modelId, computeDevice)
+        } else {
+          worker.terminate()
+          workerRef.current = null
+          workerDeviceRef.current = null
+        }
+        resolve()
+      }
+      const timer = window.setTimeout(() => finish(false), 12000)
+      preparationRef.current = { done, cancel: () => finish(false) }
+      worker.onerror = () => finish(false)
+      worker.onmessage = ({ data }) => {
+        if (data.type === 'prepared') finish(true)
+        if (data.type === 'prepare-failed' || data.type === 'device-lost') finish(false)
+      }
+      try {
+        worker.postMessage({ type: 'prepare', modelId, device })
+      } catch {
+        finish(false)
+      }
+    }
+    // Preparation is optional. If worker creation fails, ordinary startup
+    // handles the error when the user actually requests transcription.
+    const timer = window.setTimeout(() => { void prepare().catch(() => release?.()) }, 300)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+      release?.()
+    }
+  }, [canPrepare, modelId, computeDevice, terminateWorker, keepWarm])
+
   // Whisper Transcription with automatic WebGPU -> CPU fallback & diagnostics
   const handleCancelTranscribe = useCallback(() => {
     jobIdRef.current++
@@ -831,6 +905,7 @@ export default function App() {
         cacheNotice?: string
         startSliceIndex?: number
         priorWords?: RawWordChunk[]
+        priorApproximate?: boolean
         midRunGpuRetried?: boolean
       }
     ) {
@@ -844,74 +919,84 @@ export default function App() {
       const startSliceIndex = options?.startSliceIndex ?? 0
       const priorWords = options?.priorWords ?? []
 
-      const cacheStatus = await inspectModelBackendCache(selectedModel)
+      setTranscription({
+        status: 'loading-model', percent: 1, assetId, requestedDevice: selectedDevice,
+        message: 'Checking local transcriber…',
+      })
+      if (preparationRef.current) await preparationRef.current.done
       if (jobIdRef.current !== currentJobId) return
 
       let resolvedDevice: 'webgpu' | 'wasm'
       let gpuFallbackReason = options?.gpuFallbackReason
       let failureStage = options?.failureStage
       let cacheNotice = options?.cacheNotice
+      const warmDevice = workerDeviceRef.current
+      const requested = options?.forceBackend ?? selectedDevice
+      const compatible = requested === warmDevice ||
+        (requested === 'auto' && (warmDevice === 'webgpu' || warmModeRef.current === 'auto'))
+      const canReuseWorker = !!workerRef.current && warmModelRef.current === selectedModel &&
+        !!warmDevice && compatible && startSliceIndex === 0
 
-      if (options?.forceBackend) {
-        resolvedDevice = options.forceBackend
-      } else if (selectedDevice === 'wasm') {
-        resolvedDevice = 'wasm'
+      if (canReuseWorker) {
+        resolvedDevice = warmDevice
+        if (selectedDevice === 'auto' && warmDevice === 'wasm') {
+          cacheNotice = 'Using the loaded CPU model to avoid another startup.'
+        }
       } else {
-        const gpuProbe = await probeWebGpuAdapter()
-        if (jobIdRef.current !== currentJobId) return
-        if (!gpuProbe.available || gpuProbe.isFallbackAdapter) {
-          resolvedDevice = 'wasm'
-          if (selectedDevice === 'webgpu') {
-            gpuFallbackReason =
-              gpuProbe.error || 'No hardware WebGPU adapter available'
-            failureStage = 'adapter-probe'
-          }
-        } else if (
-          selectedDevice === 'auto' &&
-          cacheStatus.wasmCached &&
-          !cacheStatus.webgpuCached
-        ) {
-          // Avoid an unexpected second ~150MB download when CPU weights are already cached
-          resolvedDevice = 'wasm'
-          cacheNotice =
-            'Using cached CPU weights to avoid a second download. Switch to GPU to download WebGPU weights.'
-        } else {
-          resolvedDevice = 'webgpu'
-        }
-      }
-
-      // Handle offline cleanly before starting an uncached backend
-      const targetCached =
-        resolvedDevice === 'webgpu'
-          ? cacheStatus.webgpuCached
-          : cacheStatus.wasmCached
-      if (typeof navigator !== 'undefined' && navigator.onLine === false && !targetCached) {
-        if (resolvedDevice === 'webgpu' && cacheStatus.wasmCached) {
-          resolvedDevice = 'wasm'
-          cacheNotice = 'Offline — using cached CPU weights.'
-        } else {
-          setTranscription({
-            status: 'error',
-            percent: 0,
-            requestedDevice: selectedDevice,
-            device: resolvedDevice,
-            failureStage: 'model-download',
-            assetId,
-            message:
-              'Offline and required model weights are not cached locally. Reconnect once to download.',
-          })
-          return
-        }
-      }
-
-      const canReuseWorker =
-        Boolean(workerRef.current) &&
-        workerReadyRef.current &&
-        workerDeviceRef.current === resolvedDevice &&
-        startSliceIndex === 0
-
-      if (!canReuseWorker) {
         terminateWorker()
+        const cacheStatus = await inspectModelBackendCache(selectedModel)
+        if (jobIdRef.current !== currentJobId) return
+        if (options?.forceBackend) {
+          resolvedDevice = options.forceBackend
+        } else if (selectedDevice === 'wasm') {
+          resolvedDevice = 'wasm'
+        } else {
+          const gpuProbe = await probeWebGpuAdapter()
+          if (jobIdRef.current !== currentJobId) return
+          if (!gpuProbe.available || gpuProbe.isFallbackAdapter) {
+            resolvedDevice = 'wasm'
+            if (selectedDevice === 'webgpu') {
+              gpuFallbackReason =
+                gpuProbe.error || 'No hardware WebGPU adapter available'
+              failureStage = 'adapter-probe'
+            }
+          } else if (
+            selectedDevice === 'auto' &&
+            cacheStatus.wasmCached &&
+            !cacheStatus.webgpuCached
+          ) {
+            // Avoid an unexpected second ~150MB download when CPU weights are already cached
+            resolvedDevice = 'wasm'
+            cacheNotice =
+              'Using cached CPU weights to avoid a second download. Switch to GPU to download WebGPU weights.'
+          } else {
+            resolvedDevice = 'webgpu'
+          }
+        }
+
+        // Handle offline cleanly before starting an uncached backend
+        const targetCached =
+          resolvedDevice === 'webgpu'
+            ? cacheStatus.webgpuCached
+            : cacheStatus.wasmCached
+        if (typeof navigator !== 'undefined' && navigator.onLine === false && !targetCached) {
+          if (resolvedDevice === 'webgpu' && cacheStatus.wasmCached) {
+            resolvedDevice = 'wasm'
+            cacheNotice = 'Offline — using cached CPU weights.'
+          } else {
+            setTranscription({
+              status: 'error',
+              percent: 0,
+              requestedDevice: selectedDevice,
+              device: resolvedDevice,
+              failureStage: 'model-download',
+              assetId,
+              message:
+                'Offline and required model weights are not cached locally. Reconnect once to download.',
+            })
+            return
+          }
+        }
       }
 
       setTranscription({
@@ -934,10 +1019,7 @@ export default function App() {
         worker = workerRef.current
       } else {
         try {
-          worker = new Worker(
-            new URL('./workers/whisperWorker.ts', import.meta.url),
-            { type: 'module' }
-          )
+          worker = new WhisperWorker()
         } catch (err) {
           setTranscription({
             status: 'error',
@@ -952,10 +1034,11 @@ export default function App() {
           return
         }
         workerRef.current = worker
-        workerReadyRef.current = false
         workerDeviceRef.current = resolvedDevice
       }
 
+      warmModelRef.current = null
+      let priorApproximate = Boolean(options?.priorApproximate)
       const fallbackToWasm = async (
         reason: string,
         stage: TranscriptionProgress['failureStage'],
@@ -997,6 +1080,7 @@ export default function App() {
           cacheNotice: downloadNote,
           startSliceIndex: resumeSlice,
           priorWords: resumeWords,
+          priorApproximate,
           midRunGpuRetried: true,
         })
       }
@@ -1035,7 +1119,7 @@ export default function App() {
 
       worker.onerror = (ev) => {
         clearBootTimer()
-        if (jobIdRef.current !== currentJobId) return
+        if (jobIdRef.current !== currentJobId || workerRef.current !== worker) return
         if (resolvedDevice === 'webgpu') {
           void fallbackToWasm(
             ev.message || 'WebGPU worker crashed',
@@ -1058,23 +1142,27 @@ export default function App() {
         })
       }
 
+      const startInference = () => {
+        worker.postMessage({
+          type: 'transcribe',
+          jobId: currentJobId,
+          audio: currentAnalysis.pcm16k,
+          modelId: selectedModel,
+          device: resolvedDevice,
+          startSliceIndex,
+          priorWords,
+          priorApproximate,
+        })
+      }
+
       worker.onmessage = (event: MessageEvent) => {
-        if (jobIdRef.current !== currentJobId) return
+        if (jobIdRef.current !== currentJobId || workerRef.current !== worker) return
         const data = event.data
 
         if (data.type === 'ready') {
           workerBooted = true
-          workerReadyRef.current = true
           clearBootTimer()
-          worker.postMessage({
-            type: 'transcribe',
-            jobId: currentJobId,
-            audio: currentAnalysis.pcm16k,
-            modelId: selectedModel,
-            device: resolvedDevice,
-            startSliceIndex,
-            priorWords,
-          })
+          startInference()
           return
         }
 
@@ -1084,7 +1172,6 @@ export default function App() {
 
         if (data.type === 'progress') {
           workerBooted = true
-          workerReadyRef.current = true
           clearBootTimer()
           setTranscription((prev) => ({
             ...prev,
@@ -1102,7 +1189,7 @@ export default function App() {
           }))
         } else if (data.type === 'complete') {
           clearBootTimer()
-          workerReadyRef.current = true
+          keepWarm(worker, selectedModel, selectedDevice)
           const words: RawWordChunk[] = data.words
           const silences = detectSilences(
             currentAnalysis.rmsDb,
@@ -1125,7 +1212,7 @@ export default function App() {
             }
           })
           const timestampWarning = data.usedApproximateTimestamps
-            ? 'Segment-level timestamps were used for at least one slice; word cut boundaries may be approximate.'
+            ? 'Some word timings were estimated. Preview cuts before exporting.'
             : undefined
           setTranscription({
             status: 'done',
@@ -1155,6 +1242,8 @@ export default function App() {
             ? data.partialWords
             : priorWords
 
+          priorApproximate ||= Boolean(data.usedApproximateTimestamps)
+
           // Never mislabel model download / network errors as GPU failures
           if (data.isNetworkError || errStage === 'model-download') {
             terminateWorker()
@@ -1170,10 +1259,12 @@ export default function App() {
             return
           }
 
-          if (resolvedDevice === 'webgpu') {
+          if (resolvedDevice === 'webgpu' && errStage !== 'post-process' && data.isGpuError !== false) {
             // Allow at most 1 fresh-worker WebGPU retry only for mid-run loss after completed slices
             const isMidRunLoss =
-              completedSlices > 0 &&
+              completedSlices > startSliceIndex &&
+              Boolean(data.deviceLostReason) &&
+              data.deviceLostReason !== 'destroyed' &&
               !options?.midRunGpuRetried &&
               errStage !== 'adapter-probe' &&
               errStage !== 'session-create' &&
@@ -1185,6 +1276,7 @@ export default function App() {
                 forceBackend: 'webgpu',
                 startSliceIndex: completedSlices,
                 priorWords: partialWords,
+                priorApproximate,
                 midRunGpuRetried: true,
               })
               return
@@ -1194,9 +1286,7 @@ export default function App() {
             return
           }
 
-          if (data.chainPoisoned || errStage === 'timeout' || errStage === 'session-create') {
-            terminateWorker()
-          }
+          terminateWorker()
           setTranscription({
             status: 'error',
             percent: 0,
@@ -1209,19 +1299,9 @@ export default function App() {
         }
       }
 
-      if (canReuseWorker) {
-        worker.postMessage({
-          type: 'transcribe',
-          jobId: currentJobId,
-          audio: currentAnalysis.pcm16k,
-          modelId: selectedModel,
-          device: resolvedDevice,
-          startSliceIndex,
-          priorWords,
-        })
-      }
+      if (canReuseWorker) startInference()
     },
-    [silence, terminateWorker, showToast]
+    [silence, terminateWorker, showToast, keepWarm]
   )
 
   const handleSilenceChange = useCallback(
@@ -2627,6 +2707,7 @@ export default function App() {
                 onModelChange={setModelId}
                 onComputeDeviceChange={setComputeDevice}
                 onSwitchToAuto={() => {
+                  setComputeDevice('auto')
                   handlePreferencesChange({
                     ...preferences,
                     defaultComputeDevice: 'auto',
