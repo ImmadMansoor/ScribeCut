@@ -264,14 +264,19 @@ export interface CutBoundaryRefinement {
   maxOnsetSnapSec?: number
   /** Max sustained silence (sec) trimmed backward past a preceding word's end. */
   maxTailTrimSec?: number
+  /** Optional clip source span: only deleted tokens whose raw range overlaps this span apply. */
+  clipBounds?: { start: number; end: number }
 }
 
 /**
  * Resolves derived deletion ranges from tokens without mutating raw timestamps.
  * When `refinement.enabled` is false (default), returns exact deleted token spans.
  * When enabled:
- * - A deleted phrase-leading word absorbs bounded unowned post-silence onset [s.end, word.start].
+ * - A deleted phrase-leading word absorbs bounded unowned post-silence onset [s.end, word.start]
+ *   using the nearest preceding eligible silence (greatest s.end).
  * - A deleted silence pill trims sustained trailing silence back to s.start without crossing the prior word.
+ * - When `clipBounds` is provided, deleted tokens whose raw range does not overlap the clip are skipped
+ *   so inferred onset/tail extensions never alter an unrelated trimmed clip.
  */
 export function resolveDeletionRanges(
   tokens: TranscriptToken[],
@@ -284,6 +289,7 @@ export function resolveDeletionRanges(
   const silences = useRefinement ? refinement!.silences : []
   const maxOnsetSnapSec = refinement?.maxOnsetSnapSec ?? 0.6
   const maxTailTrimSec = refinement?.maxTailTrimSec ?? 0.8
+  const clipBounds = refinement?.clipBounds
 
   const cuts: { start: number; end: number }[] = []
 
@@ -291,8 +297,14 @@ export function resolveDeletionRanges(
     const t = ordered[i]
     if (!t.deleted || t.end <= t.start) continue
 
-    let start = Math.max(0, t.start)
-    const end = Math.min(duration, t.end)
+    const rawStart = Math.max(0, t.start)
+    const rawEnd = Math.min(duration, t.end)
+    if (clipBounds && (rawEnd <= clipBounds.start || rawStart >= clipBounds.end)) {
+      continue
+    }
+
+    let start = rawStart
+    const end = rawEnd
 
     if (useRefinement) {
       let prevWord: TranscriptToken | null = null
@@ -304,20 +316,32 @@ export function resolveDeletionRanges(
       }
 
       if (t.kind === 'word') {
-        // Only snap backward to a padded silence edge when no word token sits between s.end and t.start
-        const precedingSilence = silences.find(
-          (s) =>
+        // Choose the nearest preceding eligible silence (greatest s.end) so we never jump across a more recent pause
+        let precedingSilence: SilenceRange | null = null
+        for (const s of silences) {
+          if (
             s.end <= t.start + 0.001 &&
             t.start - s.end <= maxOnsetSnapSec &&
             (!prevWord || s.end >= prevWord.end - 0.02)
-        )
+          ) {
+            if (!precedingSilence || s.end > precedingSilence.end) {
+              precedingSilence = s
+            }
+          }
+        }
         if (precedingSilence) {
           start = Math.min(start, Math.max(0, precedingSilence.end))
         }
       } else if (t.kind === 'silence') {
-        const overlapping = silences.find(
-          (s) => Math.min(s.end, t.end) - Math.max(s.start, t.start) >= 0.12
-        )
+        let overlapping: SilenceRange | null = null
+        let bestOverlap = 0
+        for (const s of silences) {
+          const ov = Math.min(s.end, t.end) - Math.max(s.start, t.start)
+          if (ov >= 0.12 && ov > bestOverlap) {
+            bestOverlap = ov
+            overlapping = s
+          }
+        }
         if (overlapping && overlapping.start < start && start - overlapping.start <= maxTailTrimSec) {
           const minAllowed = prevWord ? prevWord.start + 0.08 : 0
           start = Math.min(start, Math.max(minAllowed, overlapping.start))

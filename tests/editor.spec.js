@@ -959,6 +959,47 @@ test('opt-in silence-edge cut refinement covers all four modes, preserves raw ti
     const segsOn = computeProjectSegments(clips, assets, { thresholdDb: -36, minSilenceSec: 0.45, paddingMs: 80, refineCutBoundaries: true })
     const cuesOn = buildEditedSubtitleCues(segsOn, assets, 4)
     const xmlOn = buildFcpxml(segsOn, assets, 30, 'original', 'source')
+    // Repeated trimmed clips: clip excluding raw deleted token stays untouched,
+    // while clips overlapping raw deleted token apply the refined cut clamped to clipStart.
+    const trimClips = [
+      { id: 'cA', assetId: 'a', name: 'fixture.webm', sourceStart: 0, sourceEnd: 3.0, volume: 1, muted: false },
+      { id: 'cB', assetId: 'a', name: 'fixture.webm', sourceStart: 0, sourceEnd: 4.0, volume: 1, muted: false },
+      { id: 'cC', assetId: 'a', name: 'fixture.webm', sourceStart: 2.9, sourceEnd: 4.0, volume: 1, muted: false },
+    ]
+    const trimAssets = {
+      a: {
+        ...assets.a,
+        tokens: makeTokens(false, true),
+      },
+    }
+    const trimSegsOff = computeProjectSegments(trimClips, trimAssets, { thresholdDb: -36, minSilenceSec: 0.45, paddingMs: 80, refineCutBoundaries: false })
+    const trimSegsOn = computeProjectSegments(trimClips, trimAssets, { thresholdDb: -36, minSilenceSec: 0.45, paddingMs: 80, refineCutBoundaries: true })
+    const byClip = (segs) => ({
+      cA: roundRanges(segs.filter(s => s.clipId === 'cA')),
+      cB: roundRanges(segs.filter(s => s.clipId === 'cB')),
+      cC: roundRanges(segs.filter(s => s.clipId === 'cC')),
+    })
+
+    // Nearest preceding pause regression: two eligible pauses must not jump over intervening audio
+    const { detectSilences } = await import('/src/engine/audioAnalyzer.ts')
+    const { buildTranscriptTokens } = await import('/src/engine/timeline.ts')
+    const twoPauseEnv = Array.from({ length: 100 }, (_, i) =>
+      ((i >= 10 && i <= 34) || (i >= 44 && i <= 58)) ? -80 : -15
+    )
+    const twoPauseSettings = { thresholdDb: -36, minSilenceSec: 0.25, paddingMs: 80 }
+    const twoPauses = detectSilences(twoPauseEnv, 0.02, 2.0, twoPauseSettings)
+    const twoPauseTokens = buildTranscriptTokens(
+      [
+        { text: 'one', start: 0.0, end: 0.18 },
+        { text: 'two', start: 1.2, end: 1.5 },
+      ],
+      twoPauses,
+      2.0,
+      twoPauseSettings.minSilenceSec
+    ).map(t => (t.text === 'two' ? { ...t, deleted: true } : t))
+    const twoPauseCuts = resolveDeletionRanges(twoPauseTokens, 2.0, { enabled: true, silences: twoPauses })
+    const twoPauseKept = computeKeptSegments(twoPauseTokens, 2.0, { enabled: true, silences: twoPauses })
+
     return {
       matrix,
       largeGapCut: roundRanges(largeGapCut),
@@ -966,6 +1007,11 @@ test('opt-in silence-edge cut refinement covers all four modes, preserves raw ti
       segsOn: roundRanges(segsOn),
       cueTexts: cuesOn.map(c => c.text),
       xmlClipCount: (xmlOn.match(/<asset-clip /g) || []).length,
+      trimOff: byClip(trimSegsOff),
+      trimOn: byClip(trimSegsOn),
+      twoPauses: roundRanges(twoPauses),
+      twoPauseCuts: roundRanges(twoPauseCuts),
+      twoPauseKept: roundRanges(twoPauseKept),
     }
   })
 
@@ -994,9 +1040,24 @@ test('opt-in silence-edge cut refinement covers all four modes, preserves raw ti
   expect(result.segsOn).toEqual([[0, 1.3], [3.34, 8.17]])
   expect(result.cueTexts).toEqual(['world.', 'local'])
   expect(result.xmlClipCount).toBe(2)
+  // Trimmed clips: cA excludes raw "Testing" [3.12, 3.34], cB and cC include it
+  expect(result.trimOff).toEqual({
+    cA: [[0, 3]],
+    cB: [[0, 3.12], [3.34, 4]],
+    cC: [[2.9, 3.12], [3.34, 4]],
+  })
+  expect(result.trimOn).toEqual({
+    cA: [[0, 3]],
+    cB: [[0, 2.72], [3.34, 4]],
+    cC: [[3.34, 4]],
+  })
+  // Nearest preceding pause: [0.96, 1.10] chosen over [0.28, 0.62], keeping [0.70, 0.88] intact
+  expect(result.twoPauses).toEqual([[0.28, 0.62], [0.96, 1.1]])
+  expect(result.twoPauseCuts).toEqual([[1.1, 1.5]])
+  expect(result.twoPauseKept).toEqual([[0, 1.1], [1.5, 2]])
 })
 
-test('Snap cuts toggle defaults off, supports undo/redo, and persists in project snapshot', async ({ page }, info) => {
+test('Snap cuts toggle defaults off, supports undo/redo, and persists through UI Save and reopen', async ({ page }, info) => {
   const file = info.outputPath('snap-toggle.webm')
   execFileSync('ffmpeg', [
     '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=320x180:r=5:d=2',
@@ -1004,6 +1065,7 @@ test('Snap cuts toggle defaults off, supports undo/redo, and persists in project
     '-c:v', 'libvpx', '-deadline', 'realtime', '-c:a', 'libopus', file,
   ])
   await page.locator('input[accept="video/*,audio/*"]').first().setInputFiles(file)
+  await page.getByRole('button', { name: /Add snap-toggle\.webm to track/i }).click()
   await page.getByRole('button', { name: /^cuts$/i }).click()
   const checkbox = page.getByLabel(/Snap cuts to silence edges/i)
   await expect(checkbox).not.toBeChecked()
@@ -1013,18 +1075,18 @@ test('Snap cuts toggle defaults off, supports undo/redo, and persists in project
   await expect(checkbox).not.toBeChecked()
   await page.getByRole('button', { name: /Redo/i }).click()
   await expect(checkbox).toBeChecked()
-  const roundTripped = await page.evaluate(async () => {
-    const { saveProjectAutosaveDraft, loadProjectAutosaveDraft, clearProjectAutosaveDraft } = await import('/src/engine/projectStorage.ts')
-    await saveProjectAutosaveDraft({
-      format: 'scribecut-project', version: 1, name: 'CutSnap', savedAt: Date.now(),
-      mediaManifests: [], videoClips: [], audioClips: [], textOverlays: [], assetOrder: [],
-      captions: {}, framing: {},
-      silence: { thresholdDb: -36, minSilenceSec: 0.45, paddingMs: 80, refineCutBoundaries: true },
-      savedPresets: [], customLuts: [],
-    })
-    const loaded = await loadProjectAutosaveDraft()
-    await clearProjectAutosaveDraft()
-    return loaded?.silence?.refineCutBoundaries
-  })
-  expect(roundTripped).toBe(true)
+  // Real UI Save -> reload -> reopen .scribecut -> relink -> verify checkbox remains checked
+  const savedJson = await download(page, page.getByTitle(/Save .scribecut project/))
+  const savedProject = JSON.parse(savedJson)
+  expect(savedProject?.silence?.refineCutBoundaries).toBe(true)
+  const projectFile = info.outputPath('snap-toggle.scribecut')
+  const { writeFile } = await import('node:fs/promises')
+  await writeFile(projectFile, savedJson, 'utf8')
+  await page.reload()
+  await page.locator('input[accept=".scribecut,.json"]').setInputFiles(projectFile)
+  await expect(page.getByText('Open Project (0/1)')).toBeVisible()
+  await page.locator('input[accept="video/*,audio/*"]').last().setInputFiles(file)
+  await page.getByText('Open Project (1/1)').click()
+  await page.getByRole('button', { name: /^cuts$/i }).click()
+  await expect(page.getByLabel(/Snap cuts to silence edges/i)).toBeChecked()
 })

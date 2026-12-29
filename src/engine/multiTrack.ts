@@ -56,6 +56,7 @@ export function computeProjectSegments(
       rawCuts = resolveDeletionRanges(tokens, asset.duration, {
         enabled: true,
         silences,
+        clipBounds: { start: clipStart, end: clipEnd },
       })
     } else {
       rawCuts = resolveDeletionRanges(tokens, asset?.duration ?? clipEnd)
