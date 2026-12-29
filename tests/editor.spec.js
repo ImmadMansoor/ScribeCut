@@ -824,3 +824,72 @@ test('resolveBackendChoice handles missing metadata offline without downloading 
   })
   expect(result).toEqual(['webgpu', true, true])
 })
+
+test('production prepare classifier distinguishes local-only cache miss from GPU error', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { classifyPrepareFailure } = await import('/src/engine/gpuDiagnostics.ts')
+    const missingCfg = new Error('`local_files_only=true` or `env.allowRemoteModels=false` and file was not found locally at "/onnx-community/whisper-base.en_timestamped/config.json".')
+    missingCfg.name = 'ModelFileNotFoundError'
+    const remoteBlocked = new Error('`local_files_only=true`, but attempted to load a remote file from: https://huggingface.co/test/config.json.')
+    const gpuLocal = new Error('WebGPU local buffer allocation failed')
+    const devLost = new Error('File was not found locally at "x"')
+    const timedOut = new Error('Model load (webgpu) timed out after 240000ms')
+    return [
+      classifyPrepareFailure(missingCfg, { targetDevice: 'webgpu' }),
+      classifyPrepareFailure(remoteBlocked, { targetDevice: 'webgpu' }),
+      classifyPrepareFailure(gpuLocal, { targetDevice: 'webgpu' }),
+      classifyPrepareFailure(devLost, { targetDevice: 'webgpu', deviceLostMessage: 'Device lost' }),
+      classifyPrepareFailure(timedOut, { targetDevice: 'webgpu', stageHint: 'timeout' }),
+    ].map(r => [r.reason, r.stage, r.isCacheMiss, r.isGpuError])
+  })
+  expect(result).toEqual([
+    ['cache-miss', 'model-download', true, false],
+    ['cache-miss', 'model-download', true, false],
+    ['device-error', 'session-create', false, true],
+    ['device-error', 'session-create', false, true],
+    ['timeout', 'timeout', false, true],
+  ])
+})
+
+test('real whisperWorker classifies missing config.json during prepare as cache-miss without network fetches', async ({ page }) => {
+  const remoteRequests = []
+  await page.route('https://huggingface.co/**', route => {
+    remoteRequests.push(route.request().url())
+    return route.abort()
+  })
+  const msg = await page.evaluate(async () => {
+    const cache = await caches.open('transformers-cache')
+    for (const req of await cache.keys()) await cache.delete(req)
+    return await new Promise((resolve, reject) => {
+      const worker = new Worker('/src/workers/whisperWorker.ts', { type: 'module' })
+      const timer = setTimeout(() => { worker.terminate(); reject(new Error('Real worker timed out')) }, 15000)
+      worker.onmessage = (ev) => {
+        if (ev.data.type === 'ready') {
+          worker.postMessage({
+            type: 'prepare',
+            modelId: 'onnx-community/whisper-base.en_timestamped',
+            device: 'wasm',
+          })
+          return
+        }
+        if (ev.data.type === 'progress') return
+        clearTimeout(timer)
+        worker.terminate()
+        resolve(ev.data)
+      }
+      worker.onerror = (ev) => {
+        clearTimeout(timer)
+        worker.terminate()
+        reject(new Error(ev.message || 'Worker error'))
+      }
+    })
+  })
+  expect(remoteRequests).toEqual([])
+  expect(msg).toMatchObject({
+    type: 'prepare-failed',
+    device: 'wasm',
+    reason: 'cache-miss',
+    stage: 'model-download',
+  })
+  expect(msg.message).toContain('config.json')
+})

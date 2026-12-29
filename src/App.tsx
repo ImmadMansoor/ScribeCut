@@ -1082,6 +1082,24 @@ export default function App() {
         if (jobIdRef.current !== currentJobId) return
         if (
           !prepOutcome.ok &&
+          prepOutcome.reason === 'cache-miss' &&
+          typeof navigator !== 'undefined' &&
+          navigator.onLine === false
+        ) {
+          setTranscription({
+            status: 'error',
+            percent: 0,
+            requestedDevice: selectedDevice,
+            device: prepOutcome.device,
+            failureStage: 'model-download',
+            assetId,
+            message:
+              'Offline and a cached model file could not be read locally. Reconnect once to finish caching.',
+          })
+          return
+        }
+        if (
+          !prepOutcome.ok &&
           prepOutcome.device === 'webgpu' &&
           (prepOutcome.reason === 'device-error' || prepOutcome.reason === 'timeout') &&
           selectedDevice === 'auto' &&

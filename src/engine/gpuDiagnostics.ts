@@ -1,4 +1,4 @@
-import type { GpuAdapterInfo } from '../types/editor'
+import type { GpuAdapterInfo, TranscriptionFailureStage } from '../types/editor'
 
 interface GpuAdapterLike {
   isFallbackAdapter?: boolean
@@ -127,3 +127,126 @@ export async function probeWebGpuAdapter(): Promise<GpuAdapterInfo> {
  * Windows Graphics Settings directly (no registry writes or scripts).
  */
 export const WINDOWS_GPU_SETTINGS_CMD = `Start-Process "ms-settings:display-advancedgraphics"`
+
+/**
+ * Matches Transformers.js local-only / missing-model-file errors specifically,
+ * without matching unrelated GPU errors that happen to contain the word "local".
+ */
+export function isLocalCacheMissError(err: unknown): boolean {
+  const name =
+    err && typeof err === 'object' && 'name' in err
+      ? String((err as { name?: unknown }).name ?? '')
+      : ''
+  if (name === 'ModelFileNotFoundError') return true
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase()
+  return (
+    msg.includes('local_files_only=true') ||
+    msg.includes('env.allowremotemodels=false') ||
+    msg.includes('file was not found locally at') ||
+    msg.includes('local file missing at') ||
+    msg.includes('could not locate file')
+  )
+}
+
+export function isLikelyNetworkError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase()
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return (
+      msg.includes('fetch') ||
+      msg.includes('network') ||
+      msg.includes('offline') ||
+      msg.includes('load') ||
+      msg.includes('locate')
+    )
+  }
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('err_internet_disconnected') ||
+    msg.includes('err_network') ||
+    msg.includes('err_name_not_resolved') ||
+    msg.includes('could not locate file') ||
+    msg.includes('unauthorized access to file') ||
+    msg.includes('http error') ||
+    /status\s*(4\d\d|5\d\d)/.test(msg)
+  )
+}
+
+export type PrepareFailureReason = 'device-error' | 'cache-miss' | 'timeout' | 'other'
+
+export interface ClassifiedPrepareFailure {
+  reason: PrepareFailureReason
+  stage: TranscriptionFailureStage
+  isCacheMiss: boolean
+  isNetworkError: boolean
+  isGpuError: boolean
+  message: string
+}
+
+/**
+ * Classifies a loader/prepare failure before applying generic GPU fallback flags.
+ * Precedence: confirmed device loss / adapter-probe -> timeout -> local cache miss -> network -> device/other.
+ */
+export function classifyPrepareFailure(
+  err: unknown,
+  opts: {
+    targetDevice: 'webgpu' | 'wasm'
+    deviceLostMessage?: string | null
+    stageHint?: TranscriptionFailureStage
+  }
+): ClassifiedPrepareFailure {
+  const rawMsg = err instanceof Error ? err.message : String(err)
+
+  if (opts.deviceLostMessage || opts.stageHint === 'adapter-probe') {
+    return {
+      reason: 'device-error',
+      stage: opts.stageHint === 'adapter-probe' ? 'adapter-probe' : 'session-create',
+      isCacheMiss: false,
+      isNetworkError: false,
+      isGpuError: opts.targetDevice === 'webgpu',
+      message: opts.deviceLostMessage || rawMsg,
+    }
+  }
+
+  if (opts.stageHint === 'timeout') {
+    return {
+      reason: 'timeout',
+      stage: 'timeout',
+      isCacheMiss: false,
+      isNetworkError: false,
+      isGpuError: opts.targetDevice === 'webgpu',
+      message: rawMsg,
+    }
+  }
+
+  if (isLocalCacheMissError(err)) {
+    return {
+      reason: 'cache-miss',
+      stage: 'model-download',
+      isCacheMiss: true,
+      isNetworkError: false,
+      isGpuError: false,
+      message: rawMsg,
+    }
+  }
+
+  if (isLikelyNetworkError(err)) {
+    return {
+      reason: 'cache-miss',
+      stage: 'model-download',
+      isCacheMiss: false,
+      isNetworkError: true,
+      isGpuError: false,
+      message: rawMsg,
+    }
+  }
+
+  return {
+    reason: opts.targetDevice === 'webgpu' ? 'device-error' : 'other',
+    stage: opts.stageHint || 'session-create',
+    isCacheMiss: false,
+    isNetworkError: false,
+    isGpuError: opts.targetDevice === 'webgpu',
+    message: rawMsg,
+  }
+}

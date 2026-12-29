@@ -10,7 +10,10 @@ import {
   type SpeechSpan,
   type TimedWord,
 } from '../engine/transcriptPostProcess'
-import { isSoftwareAdapterText } from '../engine/gpuDiagnostics'
+import {
+  classifyPrepareFailure,
+  isSoftwareAdapterText,
+} from '../engine/gpuDiagnostics'
 import type { TranscriptionFailureStage } from '../types/editor'
 
 env.allowLocalModels = false
@@ -27,6 +30,7 @@ interface SessionRunTracker {
 
 interface WorkerStageError extends Error {
   stage: TranscriptionFailureStage
+  isCacheMiss?: boolean
   isNetworkError?: boolean
   isGpuError?: boolean
   chainPoisoned?: boolean
@@ -60,30 +64,6 @@ function makeStageError(
   err.stage = stage
   Object.assign(err, extra)
   return err
-}
-
-function isLikelyNetworkError(err: unknown): boolean {
-  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase()
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return (
-      msg.includes('fetch') ||
-      msg.includes('network') ||
-      msg.includes('offline') ||
-      msg.includes('load') ||
-      msg.includes('locate')
-    )
-  }
-  return (
-    msg.includes('failed to fetch') ||
-    msg.includes('networkerror') ||
-    msg.includes('err_internet_disconnected') ||
-    msg.includes('err_network') ||
-    msg.includes('err_name_not_resolved') ||
-    msg.includes('could not locate file') ||
-    msg.includes('unauthorized access to file') ||
-    msg.includes('http error') ||
-    /status\s*(4\d\d|5\d\d)/.test(msg)
-  )
 }
 
 function withTimeout<T>(
@@ -395,23 +375,18 @@ async function getPipeline(
   } catch (err) {
     chainPoisoned = true
     const lost = getActiveDeviceLost()
-    const netErr = isLikelyNetworkError(err)
-    const stage: TranscriptionFailureStage =
-      (err as WorkerStageError)?.stage === 'timeout'
-        ? 'timeout'
-        : netErr
-          ? 'model-download'
-          : 'session-create'
-    throw makeStageError(
-      err instanceof Error ? err.message : String(err),
-      stage,
-      {
-        chainPoisoned: true,
-        isNetworkError: netErr,
-        isGpuError: targetDevice === 'webgpu' && !netErr,
-        deviceLostReason: lost?.reason,
-      }
-    )
+    const classified = classifyPrepareFailure(err, {
+      targetDevice,
+      deviceLostMessage: lost?.message ?? null,
+      stageHint: (err as WorkerStageError)?.stage,
+    })
+    throw makeStageError(classified.message, classified.stage, {
+      chainPoisoned: true,
+      isCacheMiss: classified.isCacheMiss,
+      isNetworkError: classified.isNetworkError,
+      isGpuError: classified.isGpuError,
+      deviceLostReason: lost?.reason,
+    })
   }
 
   const adapterLabel =
@@ -651,10 +626,18 @@ type PrepareRequest = Pick<TranscribeRequest, 'modelId' | 'device'> & { type: 'p
 self.addEventListener('message', async (event: MessageEvent<TranscribeRequest | PrepareRequest>) => {
   const msg = event.data
   if (msg.type === 'prepare') {
-    // Transformers requires local models enabled for cache-only loading.
-    // This worker is discarded on any miss. Never fetch remote weights speculatively.
-    env.allowLocalModels = true
-    env.allowRemoteModels = false
+    // Keep allowLocalModels=false so missing files never hit SPA HTML fallbacks
+    // (Vite / GitHub Pages return 200 index.html). Guard env.fetch to enforce
+    // cache-only loading with zero network requests.
+    const origFetch = env.fetch
+    env.allowLocalModels = false
+    env.allowRemoteModels = true
+    env.fetch = (input: Parameters<typeof fetch>[0]) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const err = new Error(`\`local_files_only=true\` and file was not found locally at "${url}".`)
+      err.name = 'ModelFileNotFoundError'
+      return Promise.reject(err)
+    }
     try {
       const loaded = await getPipeline(0, msg.modelId, msg.device, true)
       self.postMessage({
@@ -664,24 +647,21 @@ self.addEventListener('message', async (event: MessageEvent<TranscribeRequest | 
       })
     } catch (err) {
       const stageErr = err as WorkerStageError
-      const rawMsg = err instanceof Error ? err.message : String(err)
-      const lower = rawMsg.toLowerCase()
       const lost = getActiveDeviceLost()
-      const reason = lost || stageErr.stage === 'adapter-probe' || stageErr.isGpuError
-        ? 'device-error'
-        : stageErr.stage === 'timeout'
-          ? 'timeout'
-          : lower.includes('local') || lower.includes('not found') || lower.includes('locate') || lower.includes('cache') || stageErr.isNetworkError
-            ? 'cache-miss'
-            : 'other'
+      const classified = classifyPrepareFailure(err, {
+        targetDevice: msg.device,
+        deviceLostMessage: lost?.message ?? null,
+        stageHint: stageErr.stage,
+      })
       self.postMessage({
         type: 'prepare-failed',
         device: msg.device,
-        reason,
-        stage: stageErr.stage || 'session-create',
-        message: lost?.message || rawMsg,
+        reason: classified.reason,
+        stage: classified.stage,
+        message: classified.message,
       })
     } finally {
+      env.fetch = origFetch
       env.allowLocalModels = false
       env.allowRemoteModels = true
     }
