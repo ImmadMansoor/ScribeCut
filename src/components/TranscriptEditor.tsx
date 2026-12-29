@@ -419,14 +419,16 @@ export function TranscriptEditor({
         {computeDevice === 'wasm' && onSwitchToAuto && (
           <div className="flex items-center justify-between gap-2 rounded-md border border-[#2A2A34] bg-[#0D0D12] px-2.5 py-1.5 text-[10px] text-zinc-300">
             <span>Using saved CPU mode.</span>
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={onSwitchToAuto}
-              className="font-mono-tech text-[10px] uppercase text-[#C6FF34] hover:underline disabled:opacity-40 cursor-pointer shrink-0"
-            >
-              Switch to Auto (GPU)
-            </button>
+              {onSwitchToAuto && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={onSwitchToAuto}
+                  className="font-mono-tech text-[10px] uppercase text-[#C6FF34] hover:underline disabled:opacity-40 cursor-pointer shrink-0"
+                >
+                  {gpuInfo && !gpuInfo.available ? 'Switch to Auto' : 'Switch to Auto (GPU)'}
+                </button>
+              )}
           </div>
         )}
 
@@ -450,7 +452,15 @@ export function TranscriptEditor({
                   {transcription.status === 'error' ? (
                     <span>Transcription failed</span>
                   ) : transcription.status === 'loading-model' ? (
-                    <span>{transcription.device ? `Preparing ${transcription.device === 'webgpu' ? 'WebGPU' : 'CPU'}` : 'Checking transcriber…'}</span>
+                    <span>
+                      {transcription.device
+                        ? `Preparing ${transcription.device === 'webgpu' ? 'WebGPU' : 'CPU'}${
+                            transcription.adapterLabel && transcription.adapterLabel !== 'unknown'
+                              ? ` (${transcription.adapterLabel})`
+                              : ''
+                          }${transcription.workerReused ? ' · Warm session' : ''}`
+                        : 'Checking transcriber…'}
+                    </span>
                   ) : transcription.status === 'done' && transcription.device === 'webgpu' ? (
                     <span>
                       Active: <strong className="text-white">WebGPU session succeeded</strong>
@@ -523,6 +533,15 @@ export function TranscriptEditor({
                 {transcription.gpuFallbackReason}.
                 {transcription.status === 'done' && transcription.device === 'wasm'
                   ? ' Completed on CPU. Your selection is unchanged.' : ''}
+              </div>
+            )}
+
+            {transcription.recoveryNotice && (
+              <div
+                data-testid="gpu-recovery-banner"
+                className="font-mono-tech text-[10px] text-amber-200 bg-amber-500/10 border border-amber-500/30 px-2 py-1"
+              >
+                {transcription.recoveryNotice}
               </div>
             )}
 

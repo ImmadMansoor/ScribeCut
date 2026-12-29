@@ -165,40 +165,180 @@ export async function clearLocalModelCache(): Promise<boolean> {
 
 export interface ModelBackendCacheStatus {
   supported: boolean
+  metadataCached: boolean
+  wasmWeightsCached: boolean
+  webgpuWeightsCached: boolean
+  /** True only when both backend weights and required metadata JSONs exist under /resolve/main. */
   wasmCached: boolean
   webgpuCached: boolean
+  /** True when versioned ORT runtime files (.mjs + .wasm) are present in transformers-cache. */
+  runtimeCached: boolean
+  offlineReadyWasm: boolean
+  offlineReadyWebgpu: boolean
+}
+
+export interface BackendChoiceResult {
+  device: 'webgpu' | 'wasm'
+  gpuFallbackReason?: string
+  failureStage?: 'adapter-probe'
+  cacheNotice?: string
+  offlineError?: string
 }
 
 /**
- * Checks whether complete ONNX weights for a specific Whisper model & backend
- * are already stored in `transformers-cache`, avoiding surprise downloads.
+ * Shared backend selector used by both speculative `prepare` and foreground clicks.
+ * Avoids downloading unrequested weights and never switches away from a weights-cached
+ * backend solely because a metadata JSON file is missing.
+ */
+export function resolveBackendChoice(params: {
+  requested: ComputeDevice
+  forceBackend?: 'webgpu' | 'wasm'
+  cache: ModelBackendCacheStatus
+  gpuAvailable: boolean
+  gpuError?: string
+  isOnline: boolean
+}): BackendChoiceResult {
+  const { requested, forceBackend, cache, gpuAvailable, gpuError, isOnline } = params
+  let device: 'webgpu' | 'wasm'
+  let gpuFallbackReason: string | undefined
+  let failureStage: 'adapter-probe' | undefined
+  let cacheNotice: string | undefined
+
+  if (forceBackend) {
+    device = forceBackend
+  } else if (requested === 'wasm') {
+    device = 'wasm'
+  } else if (!gpuAvailable) {
+    device = 'wasm'
+    if (requested === 'webgpu') {
+      gpuFallbackReason = gpuError || 'No hardware WebGPU adapter available'
+      failureStage = 'adapter-probe'
+    }
+  } else if (
+    requested === 'auto' &&
+    cache.wasmWeightsCached &&
+    !cache.webgpuWeightsCached
+  ) {
+    // Avoid an unexpected second ~150MB download when CPU weights are already cached
+    device = 'wasm'
+    cacheNotice =
+      'Using cached CPU weights to avoid a second download. Switch to GPU to download WebGPU weights.'
+  } else {
+    device = 'webgpu'
+  }
+
+  const targetFullyCached =
+    device === 'webgpu' ? cache.webgpuCached : cache.wasmCached
+  const targetWeightsOnly =
+    device === 'webgpu' ? cache.webgpuWeightsCached : cache.wasmWeightsCached
+
+  if (!isOnline && !targetFullyCached) {
+    if (device === 'webgpu' && cache.wasmCached && !forceBackend) {
+      return {
+        device: 'wasm',
+        cacheNotice: 'Offline — using cached CPU weights.',
+      }
+    }
+    const offlineError = targetWeightsOnly && !cache.metadataCached
+      ? 'Offline and required model metadata files are missing from local cache. Reconnect once to finish caching.'
+      : 'Offline and required model weights are not cached locally. Reconnect once to download.'
+    return {
+      device,
+      gpuFallbackReason,
+      failureStage,
+      cacheNotice,
+      offlineError,
+    }
+  }
+
+  return { device, gpuFallbackReason, failureStage, cacheNotice }
+}
+
+/**
+ * Checks whether required metadata JSONs, backend ONNX weights (at revision `main`),
+ * and ORT runtime assets are present in `transformers-cache`.
  */
 export async function inspectModelBackendCache(
   modelId: WhisperModelId
 ): Promise<ModelBackendCacheStatus> {
   if (typeof window === 'undefined' || !('caches' in window)) {
-    return { supported: false, wasmCached: false, webgpuCached: false }
+    return {
+      supported: false,
+      metadataCached: false,
+      wasmWeightsCached: false,
+      webgpuWeightsCached: false,
+      wasmCached: false,
+      webgpuCached: false,
+      runtimeCached: false,
+      offlineReadyWasm: false,
+      offlineReadyWebgpu: false,
+    }
   }
   try {
     const hasCache = await window.caches.has('transformers-cache')
     if (!hasCache) {
-      return { supported: true, wasmCached: false, webgpuCached: false }
+      return {
+        supported: true,
+        metadataCached: false,
+        wasmWeightsCached: false,
+        webgpuWeightsCached: false,
+        wasmCached: false,
+        webgpuCached: false,
+        runtimeCached: false,
+        offlineReadyWasm: false,
+        offlineReadyWebgpu: false,
+      }
     }
     const cache = await window.caches.open('transformers-cache')
     const keys = await cache.keys()
-    const paths = new Set(keys.map(req => new URL(req.url).pathname))
-    const hasFile = (suffix: string) => paths.has('/' + modelId + '/resolve/main' + suffix)
+    const paths = new Set(keys.map((req) => new URL(req.url).pathname))
+    const hasFile = (suffix: string) =>
+      paths.has('/' + modelId + '/resolve/main' + suffix)
 
-    const wasmCached =
+    const metadataCached =
+      hasFile('/config.json') &&
+      hasFile('/tokenizer.json') &&
+      hasFile('/tokenizer_config.json') &&
+      hasFile('/preprocessor_config.json')
+
+    const wasmWeightsCached =
       hasFile('/onnx/encoder_model_quantized.onnx') &&
       hasFile('/onnx/decoder_model_merged_quantized.onnx')
-    const webgpuCached =
+    const webgpuWeightsCached =
       hasFile('/onnx/encoder_model.onnx') &&
       hasFile('/onnx/decoder_model_merged_q4.onnx')
 
-    return { supported: true, wasmCached, webgpuCached }
+    const wasmCached = metadataCached && wasmWeightsCached
+    const webgpuCached = metadataCached && webgpuWeightsCached
+
+    const urls = keys.map((req) => req.url)
+    const runtimeCached =
+      urls.some((u) => u.includes('onnxruntime-web') && u.split('?')[0].endsWith('.mjs')) &&
+      urls.some((u) => u.includes('onnxruntime-web') && u.split('?')[0].endsWith('.wasm'))
+
+    return {
+      supported: true,
+      metadataCached,
+      wasmWeightsCached,
+      webgpuWeightsCached,
+      wasmCached,
+      webgpuCached,
+      runtimeCached,
+      offlineReadyWasm: wasmCached && runtimeCached,
+      offlineReadyWebgpu: webgpuCached && runtimeCached,
+    }
   } catch {
-    return { supported: true, wasmCached: false, webgpuCached: false }
+    return {
+      supported: true,
+      metadataCached: false,
+      wasmWeightsCached: false,
+      webgpuWeightsCached: false,
+      wasmCached: false,
+      webgpuCached: false,
+      runtimeCached: false,
+      offlineReadyWasm: false,
+      offlineReadyWebgpu: false,
+    }
   }
 }
 

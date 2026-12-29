@@ -660,6 +660,7 @@ export interface TranscriptionProgress {
   assetId?: string
   gpuFallbackReason?: string
   failureStage?: TranscriptionFailureStage
+  recoveryNotice?: string
   timestampWarning?: string
   cacheNotice?: string
 }

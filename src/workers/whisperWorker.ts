@@ -656,10 +656,14 @@ self.addEventListener('message', async (event: MessageEvent<TranscribeRequest | 
     env.allowLocalModels = true
     env.allowRemoteModels = false
     try {
-      await getPipeline(0, msg.modelId, msg.device, true)
-      self.postMessage({ type: 'prepared' })
+      const loaded = await getPipeline(0, msg.modelId, msg.device, true)
+      self.postMessage({
+        type: 'prepared',
+        device: msg.device,
+        adapterLabel: loaded.adapterLabel,
+      })
     } catch {
-      self.postMessage({ type: 'prepare-failed' })
+      self.postMessage({ type: 'prepare-failed', device: msg.device })
     } finally {
       env.allowLocalModels = false
       env.allowRemoteModels = true
