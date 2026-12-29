@@ -411,10 +411,14 @@ test('corrupted legacy localStorage does not block IndexedDB draft and new timel
 })
 
 
-test('timestamp estimates, software adapters and partial caches are distinguished', async ({ page }) => {
+test('timestamp estimates, software adapters, partial caches and exact runtime URLs are distinguished', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { extractTimedWordsFromChunks } = await import('/src/engine/transcriptPostProcess.ts')
-    const { inspectModelBackendCache } = await import('/src/engine/appPreferences.ts')
+    const {
+      getExpectedOrtRuntimeUrls,
+      inspectModelBackendCache,
+      resolveBackendChoice,
+    } = await import('/src/engine/appPreferences.ts')
     const { probeWebGpuAdapter } = await import('/src/engine/gpuDiagnostics.ts')
     const estimate = chunks => {
       let flagged = false
@@ -436,13 +440,34 @@ test('timestamp estimates, software adapters and partial caches are distinguishe
     const partial = await inspectModelBackendCache(id)
     await put(id, 'onnx/decoder_model_merged_q4.onnx')
     const weightsPlusMeta = await inspectModelBackendCache(id)
-    // Evicting one required metadata file must invalidate webgpuCached without changing weights-only status
     await cache.delete('/' + id + '/resolve/main/config.json')
     const missingConfig = await inspectModelBackendCache(id)
     await put(id, 'config.json')
-    await cache.put('https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0/dist/ort.mjs', new Response(''))
-    await cache.put('https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0/dist/ort.wasm', new Response(''))
-    const withRuntime = await inspectModelBackendCache(id)
+
+    const rt = getExpectedOrtRuntimeUrls()
+    const checkOffline = async (mjsUrl, wasmUrl) => {
+      for (const req of await cache.keys()) {
+        if (req.url.includes('onnxruntime-web')) await cache.delete(req)
+      }
+      if (mjsUrl) await cache.put(mjsUrl, new Response(''))
+      if (wasmUrl) await cache.put(wasmUrl, new Response(''))
+      const status = await inspectModelBackendCache(id)
+      const choice = resolveBackendChoice({ requested: 'auto', cache: status, gpuAvailable: true, isOnline: false })
+      return [status.offlineReadyWebgpu, Boolean(choice.offlineError), Boolean(choice.offlineError?.includes('ONNX Runtime'))]
+    }
+    const rtNone = await checkOffline(null, null)
+    const rtOnlyMjs = await checkOffline(rt.mjs, null)
+    const rtOnlyWasm = await checkOffline(null, rt.wasm)
+    const rtMismatch = await checkOffline(
+      'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.0/dist/ort-wasm-simd-threaded.asyncify.mjs',
+      'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.0/dist/ort-wasm-simd-threaded.asyncify.wasm'
+    )
+    const rtObsolete = await checkOffline(
+      'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.0/dist/ort-wasm-simd-threaded.asyncify.mjs',
+      'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.0/dist/ort-wasm-simd-threaded.asyncify.wasm'
+    )
+    const rtCurrent = await checkOffline(rt.mjs, rt.wasm)
+
     return [
       estimate([]), estimate([{ text: 'yes', timestamp: [0, null] }]),
       estimate([{ text: 'yes', timestamp: [0, 1] }]),
@@ -452,10 +477,18 @@ test('timestamp estimates, software adapters and partial caches are distinguishe
       weightsPlusMeta.offlineReadyWebgpu,
       missingConfig.webgpuCached,
       missingConfig.webgpuWeightsCached,
-      withRuntime.offlineReadyWebgpu,
+      rtNone, rtOnlyMjs, rtOnlyWasm, rtMismatch, rtObsolete, rtCurrent,
     ]
   })
-  expect(result).toEqual([[2, true], [1, true], [1, false], false, false, true, false, false, true, true])
+  expect(result).toEqual([
+    [2, true], [1, true], [1, false], false, false, true, false, false, true,
+    [false, true, true],
+    [false, true, true],
+    [false, true, true],
+    [false, true, true],
+    [false, true, true],
+    [true, false, false],
+  ])
 })
 
 test('Script prepares cached weights without audio and a click joins the pending worker', async ({ page }, info) => {
@@ -466,6 +499,8 @@ test('Script prepares cached weights without audio and a click joins the pending
     '-c:v', 'libvpx', '-deadline', 'realtime', '-c:a', 'libopus', file,
   ])
   await page.evaluate(async () => {
+    const { getExpectedOrtRuntimeUrls } = await import('/src/engine/appPreferences.ts')
+    const rt = getExpectedOrtRuntimeUrls()
     const cache = await caches.open('transformers-cache')
     for (const meta of ['config.json', 'tokenizer.json', 'tokenizer_config.json', 'preprocessor_config.json']) {
       await cache.put('/onnx-community/whisper-base.en_timestamped/resolve/main/' + meta, new Response('cached'))
@@ -473,6 +508,8 @@ test('Script prepares cached weights without audio and a click joins the pending
     for (const f of ['encoder_model_quantized.onnx', 'decoder_model_merged_quantized.onnx']) {
       await cache.put('/onnx-community/whisper-base.en_timestamped/resolve/main/onnx/' + f, new Response('cached'))
     }
+    await cache.put(rt.mjs, new Response(''))
+    await cache.put(rt.wasm, new Response(''))
     window.jobs = []
     window.Worker = class {
       constructor() {
@@ -503,7 +540,7 @@ test('Script prepares cached weights without audio and a click joins the pending
   ])
 })
 
-test('prepare uses shared GPU probe, falls back to cached CPU on worker reject, and Stop cancels safely', async ({ page }, info) => {
+test('prepare uses shared GPU probe, skips when runtime missing, falls back to CPU on reject, and Stop cancels safely', async ({ page }, info) => {
   const file = info.outputPath('prep-fallback.webm')
   execFileSync('ffmpeg', [
     '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=320x180:r=5:d=2',
@@ -511,19 +548,47 @@ test('prepare uses shared GPU probe, falls back to cached CPU on worker reject, 
     '-c:v', 'libvpx', '-deadline', 'realtime', '-c:a', 'libopus', file,
   ])
 
-  // Case A: probe fails while both backends are cached -> Auto prepares CPU directly (never WebGPU)
-  await page.evaluate(async () => {
+  const seedAll = async (withRuntime) => {
+    await page.evaluate(async (withRt) => {
+      const { getExpectedOrtRuntimeUrls } = await import('/src/engine/appPreferences.ts')
+      const rt = getExpectedOrtRuntimeUrls()
+      const cache = await caches.open('transformers-cache')
+      for (const req of await cache.keys()) await cache.delete(req)
+      const base = '/onnx-community/whisper-base.en_timestamped/resolve/main/'
+      for (const f of ['config.json', 'tokenizer.json', 'tokenizer_config.json', 'preprocessor_config.json',
+        'onnx/encoder_model.onnx', 'onnx/decoder_model_merged_q4.onnx',
+        'onnx/encoder_model_quantized.onnx', 'onnx/decoder_model_merged_quantized.onnx']) {
+        await cache.put(base + f, new Response('cached'))
+      }
+      if (withRt) {
+        await cache.put(rt.mjs, new Response(''))
+        await cache.put(rt.wasm, new Response(''))
+      }
+    }, withRuntime)
+  }
+
+  // Case 0: runtime missing -> speculative prepare must NOT spawn a worker
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'gpu', {
+      configurable: true,
+      value: { requestAdapter: async () => ({ isFallbackAdapter: false, info: { vendor: 'intel', architecture: 'gen-9' } }) },
+    })
+    window.__prepEvents = []
+    window.Worker = class { postMessage(msg) { window.__prepEvents.push([msg.type, msg.device]) } terminate() {} }
+  })
+  await seedAll(false)
+  await page.locator('input[accept="video/*,audio/*"]').first().setInputFiles(file)
+  await page.getByRole('button', { name: /script/i }).click()
+  await page.waitForTimeout(450)
+  expect(await page.evaluate(() => window.__prepEvents)).toEqual([])
+
+  // Case A: probe fails while both backends + runtime are cached -> Auto prepares CPU directly
+  await page.goto('/')
+  await page.evaluate(() => {
     Object.defineProperty(navigator, 'gpu', {
       configurable: true,
       value: { requestAdapter: async () => null },
     })
-    const cache = await caches.open('transformers-cache')
-    const base = '/onnx-community/whisper-base.en_timestamped/resolve/main/'
-    for (const f of ['config.json', 'tokenizer.json', 'tokenizer_config.json', 'preprocessor_config.json',
-      'onnx/encoder_model.onnx', 'onnx/decoder_model_merged_q4.onnx',
-      'onnx/encoder_model_quantized.onnx', 'onnx/decoder_model_merged_quantized.onnx']) {
-      await cache.put(base + f, new Response('cached'))
-    }
     window.__prepEvents = []
     window.Worker = class {
       postMessage(msg) {
@@ -533,30 +598,24 @@ test('prepare uses shared GPU probe, falls back to cached CPU on worker reject, 
       terminate() {}
     }
   })
+  await seedAll(true)
   await page.locator('input[accept="video/*,audio/*"]').first().setInputFiles(file)
   await page.getByRole('button', { name: /script/i }).click()
   await expect.poll(() => page.evaluate(() => window.__prepEvents)).toEqual([['prepare', 'wasm']])
 
   // Case B: probe succeeds, worker rejects WebGPU prepare -> Auto retries cached CPU once
   await page.goto('/')
-  await page.evaluate(async () => {
+  await page.evaluate(() => {
     Object.defineProperty(navigator, 'gpu', {
       configurable: true,
       value: { requestAdapter: async () => ({ isFallbackAdapter: false, info: { vendor: 'intel', architecture: 'gen-9' } }) },
     })
-    const cache = await caches.open('transformers-cache')
-    const base = '/onnx-community/whisper-base.en_timestamped/resolve/main/'
-    for (const f of ['config.json', 'tokenizer.json', 'tokenizer_config.json', 'preprocessor_config.json',
-      'onnx/encoder_model.onnx', 'onnx/decoder_model_merged_q4.onnx',
-      'onnx/encoder_model_quantized.onnx', 'onnx/decoder_model_merged_quantized.onnx']) {
-      await cache.put(base + f, new Response('cached'))
-    }
     window.__prepEvents = []
     window.Worker = class {
       postMessage(msg) {
         window.__prepEvents.push([msg.type, msg.device])
         if (msg.type === 'prepare' && msg.device === 'webgpu') {
-          setTimeout(() => this.onmessage?.({ data: { type: 'prepare-failed', device: 'webgpu' } }), 0)
+          setTimeout(() => this.onmessage?.({ data: { type: 'prepare-failed', device: 'webgpu', reason: 'device-error' } }), 0)
         } else if (msg.type === 'prepare' && msg.device === 'wasm') {
           setTimeout(() => this.onmessage?.({ data: { type: 'prepared', device: 'wasm' } }), 0)
         }
@@ -564,37 +623,33 @@ test('prepare uses shared GPU probe, falls back to cached CPU on worker reject, 
       terminate() {}
     }
   })
+  await seedAll(true)
   await page.locator('input[accept="video/*,audio/*"]').first().setInputFiles(file)
   await page.getByRole('button', { name: /script/i }).click()
   await expect.poll(() => page.evaluate(() => window.__prepEvents)).toEqual([
     ['prepare', 'webgpu'],
     ['prepare', 'wasm'],
   ])
+
   // Case C: Stop pressed while failed GPU prepare tries to switch to cached CPU -> no late restart
   await page.goto('/')
-  await page.evaluate(async () => {
+  await page.evaluate(() => {
     Object.defineProperty(navigator, 'gpu', {
       configurable: true,
       value: { requestAdapter: async () => ({ isFallbackAdapter: false, info: { vendor: 'intel', architecture: 'gen-9' } }) },
     })
-    const cache = await caches.open('transformers-cache')
-    const base = '/onnx-community/whisper-base.en_timestamped/resolve/main/'
-    for (const f of ['config.json', 'tokenizer.json', 'tokenizer_config.json', 'preprocessor_config.json',
-      'onnx/encoder_model.onnx', 'onnx/decoder_model_merged_q4.onnx',
-      'onnx/encoder_model_quantized.onnx', 'onnx/decoder_model_merged_quantized.onnx']) {
-      await cache.put(base + f, new Response('cached'))
-    }
     window.__stopEvents = []
     window.Worker = class {
       postMessage(msg) {
         window.__stopEvents.push([msg.type, msg.device])
         if (msg.type === 'prepare' && msg.device === 'webgpu') {
-          window.__failGpuPrepare = () => this.onmessage?.({ data: { type: 'prepare-failed', device: 'webgpu' } })
+          window.__failGpuPrepare = () => this.onmessage?.({ data: { type: 'prepare-failed', device: 'webgpu', reason: 'device-error' } })
         }
       }
       terminate() { window.__stopEvents.push(['terminated']) }
     }
   })
+  await seedAll(true)
   await page.locator('input[accept="video/*,audio/*"]').first().setInputFiles(file)
   await page.getByRole('button', { name: /script/i }).click()
   await page.waitForFunction(() => Boolean(window.__failGpuPrepare))
@@ -605,6 +660,83 @@ test('prepare uses shared GPU probe, falls back to cached CPU on worker reject, 
   expect(await page.evaluate(() => window.__stopEvents)).toEqual([
     ['prepare', 'webgpu'],
     ['terminated'],
+  ])
+
+  // Case D: Click during pending GPU prepare, then device-error fires -> foreground switches directly to CPU
+  await page.goto('/')
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'gpu', {
+      configurable: true,
+      value: { requestAdapter: async () => ({ isFallbackAdapter: false, info: { vendor: 'intel', architecture: 'gen-9' } }) },
+    })
+    window.__clickEvents = []
+    window.Worker = class {
+      constructor() { setTimeout(() => this.onmessage?.({ data: { type: 'ready' } }), 0) }
+      postMessage(msg) {
+        window.__clickEvents.push([msg.type, msg.device])
+        if (msg.type === 'prepare') {
+          window.__failClickPrep = () => this.onmessage?.({
+            data: { type: 'prepare-failed', device: 'webgpu', reason: 'device-error', stage: 'adapter-probe', message: 'Adapter rejected' },
+          })
+        } else if (msg.type === 'transcribe') {
+          setTimeout(() => this.onmessage?.({ data: { type: 'complete', jobId: msg.jobId, words: [], device: msg.device } }), 0)
+        }
+      }
+      terminate() { window.__clickEvents.push(['terminated']) }
+    }
+  })
+  await seedAll(true)
+  await page.locator('input[accept="video/*,audio/*"]').first().setInputFiles(file)
+  await page.getByRole('button', { name: /script/i }).click()
+  await page.waitForFunction(() => Boolean(window.__failClickPrep))
+  await page.getByRole('button', { name: /Transcribe AI/i }).click()
+  await expect(page.getByRole('button', { name: /^stop$/i })).toBeVisible()
+  await page.evaluate(() => window.__failClickPrep())
+  await expect(page.getByTestId('gpu-fallback-banner')).toContainText('Adapter rejected')
+  await expect(page.getByLabel('Compute Engine')).toHaveValue('auto')
+  expect(await page.evaluate(() => window.__clickEvents)).toEqual([
+    ['prepare', 'webgpu'],
+    ['terminated'],
+    ['transcribe', 'wasm'],
+  ])
+
+  // Case E: Click during pending GPU prepare, then cache-miss fires while online -> normal WebGPU load proceeds
+  await page.goto('/')
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'gpu', {
+      configurable: true,
+      value: { requestAdapter: async () => ({ isFallbackAdapter: false, info: { vendor: 'intel', architecture: 'gen-9' } }) },
+    })
+    window.__missEvents = []
+    window.Worker = class {
+      constructor() { setTimeout(() => this.onmessage?.({ data: { type: 'ready' } }), 0) }
+      postMessage(msg) {
+        window.__missEvents.push([msg.type, msg.device])
+        if (msg.type === 'prepare') {
+          window.__failMissPrep = () => this.onmessage?.({
+            data: { type: 'prepare-failed', device: 'webgpu', reason: 'cache-miss', stage: 'session-create' },
+          })
+        } else if (msg.type === 'transcribe') {
+          setTimeout(() => this.onmessage?.({
+            data: { type: 'complete', jobId: msg.jobId, words: [], device: msg.device, adapterLabel: 'intel · gen-9' },
+          }), 0)
+        }
+      }
+      terminate() { window.__missEvents.push(['terminated']) }
+    }
+  })
+  await seedAll(true)
+  await page.locator('input[accept="video/*,audio/*"]').first().setInputFiles(file)
+  await page.getByRole('button', { name: /script/i }).click()
+  await page.waitForFunction(() => Boolean(window.__failMissPrep))
+  await page.getByRole('button', { name: /Transcribe AI/i }).click()
+  await expect(page.getByRole('button', { name: /^stop$/i })).toBeVisible()
+  await page.evaluate(() => window.__failMissPrep())
+  await expect(page.getByTestId('transcription-backend-status')).toContainText('WebGPU session succeeded')
+  expect(await page.evaluate(() => window.__missEvents)).toEqual([
+    ['prepare', 'webgpu'],
+    ['terminated'],
+    ['transcribe', 'webgpu'],
   ])
 })
 
@@ -618,6 +750,8 @@ test('foreground click disarms 12s speculative prepare timer and completes on si
   await page.clock.install()
   await page.goto('/')
   await page.evaluate(async () => {
+    const { getExpectedOrtRuntimeUrls } = await import('/src/engine/appPreferences.ts')
+    const rt = getExpectedOrtRuntimeUrls()
     Object.defineProperty(navigator, 'gpu', {
       configurable: true,
       value: { requestAdapter: async () => ({ isFallbackAdapter: false, info: { vendor: 'intel', architecture: 'gen-9' } }) },
@@ -628,6 +762,8 @@ test('foreground click disarms 12s speculative prepare timer and completes on si
       'onnx/encoder_model.onnx', 'onnx/decoder_model_merged_q4.onnx']) {
       await cache.put(base + f, new Response('cached'))
     }
+    await cache.put(rt.mjs, new Response(''))
+    await cache.put(rt.wasm, new Response(''))
     window.__clockLog = { created: 0, msgs: [], terminated: 0 }
     window.Worker = class {
       constructor() { window.__clockLog.created++ }

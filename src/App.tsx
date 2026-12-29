@@ -361,7 +361,16 @@ export default function App() {
   const warmModeRef = useRef<ComputeDevice | null>(null)
   const warmAdapterLabelRef = useRef<string | null>(null)
   const preparationRef = useRef<{
-    done: Promise<void>
+    done: Promise<
+      | { ok: true; device: 'webgpu' | 'wasm'; adapterLabel: string | null }
+      | {
+          ok: false
+          device: 'webgpu' | 'wasm'
+          reason: 'cancelled' | 'device-error' | 'cache-miss' | 'timeout' | 'other'
+          stage?: TranscriptionProgress['failureStage']
+          message?: string
+        }
+    >
     cancel: () => void
     promote: () => void
     device: 'webgpu' | 'wasm'
@@ -850,7 +859,7 @@ export default function App() {
     const runPrepareAttempt = async (
       device: 'webgpu' | 'wasm',
       allowCpuFallback: boolean,
-      wasmCached: boolean
+      wasmOfflineReady: boolean
     ) => {
       if (cancelled || generation !== jobIdRef.current || workerRef.current) return
       const worker = new WhisperWorker()
@@ -861,9 +870,21 @@ export default function App() {
       release = () => {
         if (workerRef.current === worker && jobIdRef.current === generation) terminateWorker()
       }
-      let resolve: () => void
-      const done = new Promise<void>((r) => { resolve = r })
-      let speculativeTimer: number | null = window.setTimeout(() => finish(false), 12000)
+      type PrepOutcome =
+        | { ok: true; device: 'webgpu' | 'wasm'; adapterLabel: string | null }
+        | {
+            ok: false
+            device: 'webgpu' | 'wasm'
+            reason: 'cancelled' | 'device-error' | 'cache-miss' | 'timeout' | 'other'
+            stage?: TranscriptionProgress['failureStage']
+            message?: string
+          }
+      let resolve: (outcome: PrepOutcome) => void
+      const done = new Promise<PrepOutcome>((r) => { resolve = r })
+      let speculativeTimer: number | null = window.setTimeout(
+        () => finish({ ok: false, device, reason: 'timeout', stage: 'timeout', message: 'Preparation timed out' }),
+        12000
+      )
       let foregroundTimer: number | null = null
       const clearTimers = () => {
         if (speculativeTimer !== null) {
@@ -875,12 +896,12 @@ export default function App() {
           foregroundTimer = null
         }
       }
-      const finish = (ready: boolean, adapterLabel?: string | null) => {
+      const finish = (outcome: PrepOutcome) => {
         if (preparationRef.current?.done !== done) return
         clearTimers()
         preparationRef.current = null
-        if (ready) {
-          keepWarm(worker, modelId, computeDevice, adapterLabel ?? null)
+        if (outcome.ok) {
+          keepWarm(worker, modelId, computeDevice, outcome.adapterLabel)
         } else {
           worker.terminate()
           if (workerRef.current === worker) {
@@ -888,7 +909,7 @@ export default function App() {
             workerDeviceRef.current = null
           }
         }
-        resolve()
+        resolve(outcome)
       }
       const promote = () => {
         if (promoted || preparationRef.current?.done !== done) return
@@ -897,48 +918,74 @@ export default function App() {
           window.clearTimeout(speculativeTimer)
           speculativeTimer = null
         }
-        foregroundTimer = window.setTimeout(() => finish(false), 60000)
+        foregroundTimer = window.setTimeout(
+          () => finish({ ok: false, device, reason: 'timeout', stage: 'timeout', message: 'Model load timed out' }),
+          60000
+        )
       }
       preparationRef.current = {
         done,
-        cancel: () => finish(false),
+        cancel: () => finish({ ok: false, device, reason: 'cancelled' }),
         promote,
         device,
       }
-      worker.onerror = () => {
+      worker.onerror = (ev) => {
         const shouldRetryCpu =
           allowCpuFallback &&
           device === 'webgpu' &&
-          wasmCached &&
+          wasmOfflineReady &&
           !cancelled &&
           generation === jobIdRef.current
-        finish(false)
+        finish({
+          ok: false,
+          device,
+          reason: 'device-error',
+          stage: 'worker-error',
+          message: ev.message || 'WebGPU worker crashed during preparation',
+        })
         if (shouldRetryCpu && !cancelled && generation === jobIdRef.current && !workerRef.current) {
-          void runPrepareAttempt('wasm', false, wasmCached)
+          void runPrepareAttempt('wasm', false, wasmOfflineReady)
         }
       }
       worker.onmessage = ({ data }) => {
         if (data.type === 'prepared') {
-          finish(true, typeof data.adapterLabel === 'string' ? data.adapterLabel : null)
+          finish({
+            ok: true,
+            device,
+            adapterLabel: typeof data.adapterLabel === 'string' ? data.adapterLabel : null,
+          })
           return
         }
         if (data.type === 'prepare-failed' || data.type === 'device-lost') {
+          const reason: 'device-error' | 'cache-miss' | 'timeout' | 'other' =
+            data.type === 'device-lost'
+              ? 'device-error'
+              : data.reason === 'cache-miss' || data.reason === 'timeout' || data.reason === 'other'
+                ? data.reason
+                : 'device-error'
           const shouldRetryCpu =
             allowCpuFallback &&
             device === 'webgpu' &&
-            wasmCached &&
+            reason !== 'cache-miss' &&
+            wasmOfflineReady &&
             !cancelled &&
             generation === jobIdRef.current
-          finish(false)
+          finish({
+            ok: false,
+            device,
+            reason,
+            stage: data.stage || (data.type === 'device-lost' ? 'session-create' : undefined),
+            message: typeof data.message === 'string' ? data.message : undefined,
+          })
           if (shouldRetryCpu && !cancelled && generation === jobIdRef.current && !workerRef.current) {
-            void runPrepareAttempt('wasm', false, wasmCached)
+            void runPrepareAttempt('wasm', false, wasmOfflineReady)
           }
         }
       }
       try {
         worker.postMessage({ type: 'prepare', modelId, device })
       } catch {
-        finish(false)
+        finish({ ok: false, device, reason: 'other', stage: 'worker-error' })
       }
     }
 
@@ -961,9 +1008,11 @@ export default function App() {
         isOnline: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
       })
       if (choice.offlineError) return
-      const targetCached = choice.device === 'webgpu' ? cache.webgpuCached : cache.wasmCached
-      if (!targetCached) return
-      await runPrepareAttempt(choice.device, computeDevice === 'auto', cache.wasmCached)
+      // Require weights, metadata, AND exact ORT runtime URLs before speculative prepare
+      const targetOfflineReady =
+        choice.device === 'webgpu' ? cache.offlineReadyWebgpu : cache.offlineReadyWasm
+      if (!targetOfflineReady) return
+      await runPrepareAttempt(choice.device, computeDevice === 'auto', cache.offlineReadyWasm)
     }
 
     // Preparation is optional. If worker creation fails, ordinary startup
@@ -1011,6 +1060,13 @@ export default function App() {
       const startSliceIndex = options?.startSliceIndex ?? 0
       const priorWords = options?.priorWords ?? []
 
+      let resolvedDevice: 'webgpu' | 'wasm'
+      let gpuFallbackReason = options?.gpuFallbackReason
+      let failureStage = options?.failureStage
+      const recoveryNotice = options?.recoveryNotice
+      let cacheNotice = options?.cacheNotice
+      let forcedFallbackFromPrepare: 'wasm' | undefined
+
       const pendingPrep = preparationRef.current
       if (pendingPrep) {
         pendingPrep.promote()
@@ -1022,7 +1078,23 @@ export default function App() {
           device: pendingPrep.device,
           message: `Preparing ${pendingPrep.device === 'webgpu' ? 'WebGPU' : 'CPU'}…`,
         })
-        await pendingPrep.done
+        const prepOutcome = await pendingPrep.done
+        if (jobIdRef.current !== currentJobId) return
+        if (
+          !prepOutcome.ok &&
+          prepOutcome.device === 'webgpu' &&
+          (prepOutcome.reason === 'device-error' || prepOutcome.reason === 'timeout') &&
+          selectedDevice === 'auto' &&
+          !options?.forceBackend
+        ) {
+          forcedFallbackFromPrepare = 'wasm'
+          gpuFallbackReason =
+            prepOutcome.message ||
+            (prepOutcome.reason === 'timeout'
+              ? 'WebGPU preparation timed out'
+              : 'WebGPU session failed during preparation')
+          failureStage = prepOutcome.stage || 'session-create'
+        }
       } else {
         setTranscription({
           status: 'loading-model',
@@ -1034,13 +1106,8 @@ export default function App() {
       }
       if (jobIdRef.current !== currentJobId) return
 
-      let resolvedDevice: 'webgpu' | 'wasm'
-      let gpuFallbackReason = options?.gpuFallbackReason
-      let failureStage = options?.failureStage
-      const recoveryNotice = options?.recoveryNotice
-      let cacheNotice = options?.cacheNotice
       const warmDevice = workerDeviceRef.current
-      const requested = options?.forceBackend ?? selectedDevice
+      const requested = options?.forceBackend ?? forcedFallbackFromPrepare ?? selectedDevice
       const compatible = requested === warmDevice ||
         (requested === 'auto' && (warmDevice === 'webgpu' || warmModeRef.current === 'auto'))
       const canReuseWorker = !!workerRef.current && warmModelRef.current === selectedModel &&
@@ -1057,7 +1124,8 @@ export default function App() {
         if (jobIdRef.current !== currentJobId) return
         let gpuAvailable = false
         let gpuError: string | undefined
-        if (!options?.forceBackend && selectedDevice !== 'wasm') {
+        const effectiveForceBackend = options?.forceBackend ?? forcedFallbackFromPrepare
+        if (!effectiveForceBackend && selectedDevice !== 'wasm') {
           const gpuProbe = await probeWebGpuAdapter()
           if (jobIdRef.current !== currentJobId) return
           gpuAvailable = gpuProbe.available && !gpuProbe.isFallbackAdapter
@@ -1065,7 +1133,7 @@ export default function App() {
         }
         const choice = resolveBackendChoice({
           requested: selectedDevice,
-          forceBackend: options?.forceBackend,
+          forceBackend: effectiveForceBackend,
           cache: cacheStatus,
           gpuAvailable,
           gpuError,
@@ -1078,6 +1146,7 @@ export default function App() {
             requestedDevice: selectedDevice,
             device: choice.device,
             failureStage: 'model-download',
+            gpuFallbackReason,
             assetId,
             message: choice.offlineError,
           })
@@ -1143,8 +1212,9 @@ export default function App() {
         if (
           typeof navigator !== 'undefined' &&
           navigator.onLine === false &&
-          !latestCache.wasmCached
+          !latestCache.offlineReadyWasm
         ) {
+          const missingRuntime = latestCache.wasmCached && !latestCache.runtimeCached
           setTranscription({
             status: 'error',
             percent: 0,
@@ -1153,7 +1223,9 @@ export default function App() {
             gpuFallbackReason: reason,
             failureStage: stage,
             assetId,
-            message: `WebGPU failed (${reason}) and CPU fallback weights are unavailable offline.`,
+            message: missingRuntime
+              ? `WebGPU failed (${reason}) and ONNX Runtime files for this build are missing offline. Model weights are preserved — reconnect once to finish setup.`
+              : `WebGPU failed (${reason}) and CPU fallback weights are unavailable offline.`,
           })
           return
         }

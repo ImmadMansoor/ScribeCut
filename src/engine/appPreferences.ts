@@ -163,6 +163,37 @@ export async function clearLocalModelCache(): Promise<boolean> {
   }
 }
 
+export interface OrtRuntimeUrls {
+  version: string
+  mjs: string
+  wasm: string
+}
+
+function isSafariBelow26WithoutWebGpu(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const ua = navigator.userAgent || ''
+  const isSafari = /Safari/.test(ua) && !/Chrome|Chromium|Edg|OPR/.test(ua)
+  if (!isSafari) return false
+  const match = ua.match(/Version\/(\d+)/)
+  const major = match ? Number(match[1]) : 99
+  return major < 26 && !('gpu' in navigator)
+}
+
+/**
+ * Returns the exact jsDelivr runtime URLs expected by the installed
+ * `@huggingface/transformers` build (matching `transformers.web.js`).
+ */
+export function getExpectedOrtRuntimeUrls(): OrtRuntimeUrls {
+  const version = typeof __ORT_WEB_VERSION__ === 'string' ? __ORT_WEB_VERSION__ : ''
+  const prefix = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${version}/dist/`
+  const suffix = isSafariBelow26WithoutWebGpu() ? '' : '.asyncify'
+  return {
+    version,
+    mjs: `${prefix}ort-wasm-simd-threaded${suffix}.mjs`,
+    wasm: `${prefix}ort-wasm-simd-threaded${suffix}.wasm`,
+  }
+}
+
 export interface ModelBackendCacheStatus {
   supported: boolean
   metadataCached: boolean
@@ -171,7 +202,7 @@ export interface ModelBackendCacheStatus {
   /** True only when both backend weights and required metadata JSONs exist under /resolve/main. */
   wasmCached: boolean
   webgpuCached: boolean
-  /** True when versioned ORT runtime files (.mjs + .wasm) are present in transformers-cache. */
+  /** True only when both exact version- and variant-matched ORT runtime URLs exist in transformers-cache. */
   runtimeCached: boolean
   offlineReadyWasm: boolean
   offlineReadyWebgpu: boolean
@@ -187,8 +218,7 @@ export interface BackendChoiceResult {
 
 /**
  * Shared backend selector used by both speculative `prepare` and foreground clicks.
- * Avoids downloading unrequested weights and never switches away from a weights-cached
- * backend solely because a metadata JSON file is missing.
+ * Avoids downloading unrequested weights and requires exact runtime URLs when offline.
  */
 export function resolveBackendChoice(params: {
   requested: ComputeDevice
@@ -227,21 +257,25 @@ export function resolveBackendChoice(params: {
     device = 'webgpu'
   }
 
-  const targetFullyCached =
+  const targetOfflineReady =
+    device === 'webgpu' ? cache.offlineReadyWebgpu : cache.offlineReadyWasm
+  const targetModelCached =
     device === 'webgpu' ? cache.webgpuCached : cache.wasmCached
   const targetWeightsOnly =
     device === 'webgpu' ? cache.webgpuWeightsCached : cache.wasmWeightsCached
 
-  if (!isOnline && !targetFullyCached) {
-    if (device === 'webgpu' && cache.wasmCached && !forceBackend) {
+  if (!isOnline && !targetOfflineReady) {
+    if (device === 'webgpu' && cache.offlineReadyWasm && !forceBackend) {
       return {
         device: 'wasm',
         cacheNotice: 'Offline — using cached CPU weights.',
       }
     }
-    const offlineError = targetWeightsOnly && !cache.metadataCached
-      ? 'Offline and required model metadata files are missing from local cache. Reconnect once to finish caching.'
-      : 'Offline and required model weights are not cached locally. Reconnect once to download.'
+    const offlineError = targetModelCached && !cache.runtimeCached
+      ? 'Offline and ONNX Runtime files for this build are missing from local cache. Model weights are preserved — reconnect once to finish setup.'
+      : targetWeightsOnly && !cache.metadataCached
+        ? 'Offline and required model metadata files are missing from local cache. Reconnect once to finish caching.'
+        : 'Offline and required model weights are not cached locally. Reconnect once to download.'
     return {
       device,
       gpuFallbackReason,
@@ -256,7 +290,7 @@ export function resolveBackendChoice(params: {
 
 /**
  * Checks whether required metadata JSONs, backend ONNX weights (at revision `main`),
- * and ORT runtime assets are present in `transformers-cache`.
+ * and exact version-matched ORT runtime assets are present in `transformers-cache`.
  */
 export async function inspectModelBackendCache(
   modelId: WhisperModelId
@@ -311,10 +345,12 @@ export async function inspectModelBackendCache(
     const wasmCached = metadataCached && wasmWeightsCached
     const webgpuCached = metadataCached && webgpuWeightsCached
 
-    const urls = keys.map((req) => req.url)
+    const expected = getExpectedOrtRuntimeUrls()
+    const urlSet = new Set(keys.map((req) => req.url.split('?')[0]))
     const runtimeCached =
-      urls.some((u) => u.includes('onnxruntime-web') && u.split('?')[0].endsWith('.mjs')) &&
-      urls.some((u) => u.includes('onnxruntime-web') && u.split('?')[0].endsWith('.wasm'))
+      Boolean(expected.version) &&
+      urlSet.has(expected.mjs) &&
+      urlSet.has(expected.wasm)
 
     return {
       supported: true,

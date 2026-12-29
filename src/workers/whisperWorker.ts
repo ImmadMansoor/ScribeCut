@@ -662,8 +662,25 @@ self.addEventListener('message', async (event: MessageEvent<TranscribeRequest | 
         device: msg.device,
         adapterLabel: loaded.adapterLabel,
       })
-    } catch {
-      self.postMessage({ type: 'prepare-failed', device: msg.device })
+    } catch (err) {
+      const stageErr = err as WorkerStageError
+      const rawMsg = err instanceof Error ? err.message : String(err)
+      const lower = rawMsg.toLowerCase()
+      const lost = getActiveDeviceLost()
+      const reason = lost || stageErr.stage === 'adapter-probe' || stageErr.isGpuError
+        ? 'device-error'
+        : stageErr.stage === 'timeout'
+          ? 'timeout'
+          : lower.includes('local') || lower.includes('not found') || lower.includes('locate') || lower.includes('cache') || stageErr.isNetworkError
+            ? 'cache-miss'
+            : 'other'
+      self.postMessage({
+        type: 'prepare-failed',
+        device: msg.device,
+        reason,
+        stage: stageErr.stage || 'session-create',
+        message: lost?.message || rawMsg,
+      })
     } finally {
       env.allowLocalModels = false
       env.allowRemoteModels = true
