@@ -131,6 +131,7 @@ const DEFAULT_SILENCE: SilenceSettings = {
   thresholdDb: -36,
   minSilenceSec: 0.45,
   paddingMs: 80,
+  refineCutBoundaries: false,
 }
 
 interface WorkspaceLayout {
@@ -157,6 +158,7 @@ interface HistorySnapshot {
   audioClips: AudioClip[]
   textOverlays: TextOverlayClip[]
   tokensByAsset: Record<string, TranscriptToken[]>
+  silence?: SilenceSettings
 }
 
 function clampLayout(raw: Partial<WorkspaceLayout>): WorkspaceLayout {
@@ -383,6 +385,7 @@ export default function App() {
   const videoClipsRef = useRef(videoClips)
   const audioClipsRef = useRef(audioClips)
   const textOverlaysRef = useRef(textOverlays)
+  const silenceRef = useRef(silence)
 
   useEffect(() => {
     assetsRef.current = assetsById
@@ -396,6 +399,9 @@ export default function App() {
   useEffect(() => {
     textOverlaysRef.current = textOverlays
   }, [textOverlays])
+  useEffect(() => {
+    silenceRef.current = silence
+  }, [silence])
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1024px)')
@@ -448,6 +454,7 @@ export default function App() {
       audioClips: audioClipsRef.current,
       textOverlays: textOverlaysRef.current,
       tokensByAsset,
+      silence: silenceRef.current,
     }
     setUndoStack((u) => [...u.slice(-29), snap])
     setRedoStack([])
@@ -457,6 +464,7 @@ export default function App() {
     setVideoClips(snap.videoClips)
     setAudioClips(snap.audioClips)
     setTextOverlays(snap.textOverlays)
+    if (snap.silence) setSilence(snap.silence)
     setAssetsById((prev) => {
       const next = { ...prev }
       for (const [id, toks] of Object.entries(snap.tokensByAsset)) {
@@ -483,6 +491,7 @@ export default function App() {
           audioClips: audioClipsRef.current,
           textOverlays: textOverlaysRef.current,
           tokensByAsset: currTokens,
+          silence: silenceRef.current,
         },
       ])
       applySnapshot(prevSnap)
@@ -505,6 +514,7 @@ export default function App() {
           audioClips: audioClipsRef.current,
           textOverlays: textOverlaysRef.current,
           tokensByAsset: currTokens,
+          silence: silenceRef.current,
         },
       ])
       applySnapshot(nextSnap)
@@ -586,8 +596,8 @@ export default function App() {
   )
 
   const segments = useMemo(
-    () => computeProjectSegments(videoClips, assetsById),
-    [videoClips, assetsById]
+    () => computeProjectSegments(videoClips, assetsById, silence),
+    [videoClips, assetsById, silence]
   )
 
   const totalDuration = useMemo(
@@ -611,16 +621,29 @@ export default function App() {
     if (!activeTranscriptAsset) {
       return computeEditStats([], [], 0)
     }
+    const refinement =
+      silence.refineCutBoundaries && activeTranscriptAsset.analysis
+        ? {
+            enabled: true,
+            silences: detectSilences(
+              activeTranscriptAsset.analysis.rmsDb,
+              activeTranscriptAsset.analysis.frameDuration,
+              activeTranscriptAsset.analysis.duration,
+              silence
+            ),
+          }
+        : undefined
     const assetSegs = computeKeptSegments(
       activeTranscriptAsset.tokens,
-      activeTranscriptAsset.duration
+      activeTranscriptAsset.duration,
+      refinement
     )
     return computeEditStats(
       activeTranscriptAsset.tokens,
       assetSegs,
       activeTranscriptAsset.duration
     )
-  }, [activeTranscriptAsset])
+  }, [activeTranscriptAsset, silence])
 
   // Import one or multiple video/audio files cleanly
   const importMediaFiles = useCallback(
@@ -1491,10 +1514,20 @@ export default function App() {
 
   const handleSilenceChange = useCallback(
     (nextSilence: SilenceSettings) => {
+      const prev = silenceRef.current
+      const detectorChanged =
+        nextSilence.thresholdDb !== prev.thresholdDb ||
+        nextSilence.minSilenceSec !== prev.minSilenceSec ||
+        nextSilence.paddingMs !== prev.paddingMs
+      if (!detectorChanged && Boolean(nextSilence.refineCutBoundaries) !== Boolean(prev.refineCutBoundaries)) {
+        pushHistory()
+        setSilence(nextSilence)
+        return
+      }
       setSilence(nextSilence)
-      setAssetsById((prev) => {
-        const next = { ...prev }
-        for (const [id, asset] of Object.entries(prev)) {
+      setAssetsById((prevAssets) => {
+        const next = { ...prevAssets }
+        for (const [id, asset] of Object.entries(prevAssets)) {
           if (asset.kind !== 'video' || !asset.analysis) continue
           const silences = detectSilences(
             asset.analysis.rmsDb,
@@ -1532,7 +1565,7 @@ export default function App() {
         return next
       })
     },
-    []
+    [pushHistory]
   )
 
   // Timeline clip operations
@@ -2518,7 +2551,7 @@ export default function App() {
     return computeProjectSegments([{
       id: 'source', assetId: id, name, sourceStart: 0, sourceEnd: duration,
       muted: false, volume: 1,
-    }], assetsById)
+    }], assetsById, silence)
   }
   const exportName = timelineExport ? 'timeline' : baseName
   const handleSubtitleExport = (format: 'srt' | 'vtt') => {

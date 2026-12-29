@@ -2421,6 +2421,29 @@ export function StyleSidebar({
                   className="w-full"
                 />
               </div>
+
+              <label className="flex items-start justify-between gap-2 text-xs text-zinc-200 cursor-pointer pt-1">
+                <div>
+                  <div className="font-semibold text-white">
+                    Snap cuts to silence edges (experimental)
+                  </div>
+                  <div className="text-[10px] text-zinc-400 leading-snug">
+                    Uses padded silence edges when deleting phrase-leading words or pauses.
+                    Raw timestamps stay unchanged.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(silence.refineCutBoundaries)}
+                  onChange={(e) =>
+                    onSilenceChange({
+                      ...silence,
+                      refineCutBoundaries: e.target.checked,
+                    })
+                  }
+                  className="mt-0.5 accent-[#C6FF34]"
+                />
+              </label>
             </div>
 
             <div className="space-y-3.5 pt-3 border-t border-[#222229]">

@@ -896,3 +896,135 @@ test('real whisperWorker classifies missing config.json during prepare as cache-
   })
   expect(msg.message).toContain('config.json')
 })
+
+test('opt-in silence-edge cut refinement covers all four modes, preserves raw times, and unifies exports', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { resolveDeletionRanges, computeKeptSegments } = await import('/src/engine/timeline.ts')
+    const { computeProjectSegments } = await import('/src/engine/multiTrack.ts')
+    const { buildEditedSubtitleCues, buildFcpxml } = await import('/src/engine/exporters.ts')
+
+    const makeTokens = (delPause, delWord) => ([
+      { id: 'w0', kind: 'word', text: 'world.', start: 1.08, end: 1.42, deleted: false },
+      { id: 's1', kind: 'silence', text: '1.3s', start: 1.42, end: 2.72, deleted: delPause },
+      { id: 'w1', kind: 'word', text: 'Testing', start: 3.12, end: 3.34, deleted: delWord },
+      { id: 'w2', kind: 'word', text: 'local', start: 3.34, end: 3.76, deleted: false },
+    ])
+    const silences = [{ start: 1.30, end: 2.72 }]
+    const roundRanges = (rs) => rs.map(r => [Number(r.start.toFixed(2)), Number(r.end.toFixed(2))])
+
+    const combos = [
+      ['neither', false, false],
+      ['pause', true, false],
+      ['word', false, true],
+      ['both', true, true],
+    ]
+    const matrix = {}
+    for (const [name, p, w] of combos) {
+      const toks = makeTokens(p, w)
+      const before = toks.map(t => [t.start, t.end])
+      const offCuts = resolveDeletionRanges(toks, 8.169, { enabled: false, silences })
+      const onCuts = resolveDeletionRanges(toks, 8.169, { enabled: true, silences })
+      const onKept = computeKeptSegments(toks, 8.169, { enabled: true, silences })
+      const after = toks.map(t => [t.start, t.end])
+      matrix[name] = {
+        off: roundRanges(offCuts),
+        on: roundRanges(onCuts),
+        keptOn: roundRanges(onKept),
+        rawUnchanged: JSON.stringify(before) === JSON.stringify(after),
+      }
+    }
+
+    // Bounded gap guard: a 1.2s unowned gap (possible missed phrase) must NOT be absorbed
+    const largeGapToks = [
+      { id: 'w0', kind: 'word', text: 'world.', start: 1.08, end: 1.42, deleted: false },
+      { id: 'w1', kind: 'word', text: 'Late', start: 3.92, end: 4.20, deleted: true },
+    ]
+    const largeGapCut = resolveDeletionRanges(largeGapToks, 8.169, { enabled: true, silences })
+
+    // Unified pipeline: preview/MP4 segments, subtitles, and FCPXML all use refined cuts
+    const frameCount = Math.ceil(8.169 / 0.02)
+    const rmsDb = Array.from({ length: frameCount }, (_, i) => {
+      const t = i * 0.02
+      return (t >= 1.22 && t < 2.80) ? -100 : -18
+    })
+    const assets = {
+      a: {
+        id: 'a', kind: 'video', name: 'fixture.webm', duration: 8.169, width: 1280, height: 720,
+        tokens: makeTokens(true, true),
+        analysis: { rmsDb, frameDuration: 0.02, duration: 8.169 },
+      },
+    }
+    const clips = [{ id: 'c1', assetId: 'a', name: 'fixture.webm', sourceStart: 0, sourceEnd: 8.169, volume: 1, muted: false }]
+    const segsOff = computeProjectSegments(clips, assets, { thresholdDb: -36, minSilenceSec: 0.45, paddingMs: 80, refineCutBoundaries: false })
+    const segsOn = computeProjectSegments(clips, assets, { thresholdDb: -36, minSilenceSec: 0.45, paddingMs: 80, refineCutBoundaries: true })
+    const cuesOn = buildEditedSubtitleCues(segsOn, assets, 4)
+    const xmlOn = buildFcpxml(segsOn, assets, 30, 'original', 'source')
+    return {
+      matrix,
+      largeGapCut: roundRanges(largeGapCut),
+      segsOff: roundRanges(segsOff),
+      segsOn: roundRanges(segsOn),
+      cueTexts: cuesOn.map(c => c.text),
+      xmlClipCount: (xmlOn.match(/<asset-clip /g) || []).length,
+    }
+  })
+
+  expect(result.matrix.neither).toMatchObject({ off: [], on: [], rawUnchanged: true })
+  expect(result.matrix.pause).toMatchObject({
+    off: [[1.42, 2.72]],
+    on: [[1.3, 2.72]],
+    keptOn: [[0, 1.3], [2.72, 8.17]],
+    rawUnchanged: true,
+  })
+  expect(result.matrix.word).toMatchObject({
+    off: [[3.12, 3.34]],
+    on: [[2.72, 3.34]],
+    keptOn: [[0, 2.72], [3.34, 8.17]],
+    rawUnchanged: true,
+  })
+  expect(result.matrix.both).toMatchObject({
+    off: [[1.42, 2.72], [3.12, 3.34]],
+    on: [[1.3, 2.72], [2.72, 3.34]],
+    keptOn: [[0, 1.3], [3.34, 8.17]],
+    rawUnchanged: true,
+  })
+  expect(result.largeGapCut).toEqual([[3.92, 4.2]])
+  // Off leaves the [2.72, 3.12] orphan stub; On joins cleanly at 1.30 -> 3.34 (only 2 kept segments)
+  expect(result.segsOff).toEqual([[0, 1.42], [2.72, 3.12], [3.34, 8.17]])
+  expect(result.segsOn).toEqual([[0, 1.3], [3.34, 8.17]])
+  expect(result.cueTexts).toEqual(['world.', 'local'])
+  expect(result.xmlClipCount).toBe(2)
+})
+
+test('Snap cuts toggle defaults off, supports undo/redo, and persists in project snapshot', async ({ page }, info) => {
+  const file = info.outputPath('snap-toggle.webm')
+  execFileSync('ffmpeg', [
+    '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=320x180:r=5:d=2',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=16000:duration=2',
+    '-c:v', 'libvpx', '-deadline', 'realtime', '-c:a', 'libopus', file,
+  ])
+  await page.locator('input[accept="video/*,audio/*"]').first().setInputFiles(file)
+  await page.getByRole('button', { name: /^cuts$/i }).click()
+  const checkbox = page.getByLabel(/Snap cuts to silence edges/i)
+  await expect(checkbox).not.toBeChecked()
+  await checkbox.check()
+  await expect(checkbox).toBeChecked()
+  await page.getByRole('button', { name: /Undo/i }).click()
+  await expect(checkbox).not.toBeChecked()
+  await page.getByRole('button', { name: /Redo/i }).click()
+  await expect(checkbox).toBeChecked()
+  const roundTripped = await page.evaluate(async () => {
+    const { saveProjectAutosaveDraft, loadProjectAutosaveDraft, clearProjectAutosaveDraft } = await import('/src/engine/projectStorage.ts')
+    await saveProjectAutosaveDraft({
+      format: 'scribecut-project', version: 1, name: 'CutSnap', savedAt: Date.now(),
+      mediaManifests: [], videoClips: [], audioClips: [], textOverlays: [], assetOrder: [],
+      captions: {}, framing: {},
+      silence: { thresholdDb: -36, minSilenceSec: 0.45, paddingMs: 80, refineCutBoundaries: true },
+      savedPresets: [], customLuts: [],
+    })
+    const loaded = await loadProjectAutosaveDraft()
+    await clearProjectAutosaveDraft()
+    return loaded?.silence?.refineCutBoundaries
+  })
+  expect(roundTripped).toBe(true)
+})

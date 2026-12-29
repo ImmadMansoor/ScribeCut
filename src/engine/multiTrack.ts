@@ -2,15 +2,18 @@ import type {
   AudioClip,
   MediaAsset,
   ProjectSegment,
+  SilenceSettings,
   TranscriptToken,
   VideoClip,
 } from '../types/editor'
+import { detectSilences } from './audioAnalyzer'
 import {
   clampSpeedRate,
   computeEffectiveSpanDuration,
   mapSegmentEditedOffsetToSource,
   mapSegmentSourceToEditedOffset,
 } from './speedEngine'
+import { resolveDeletionRanges } from './timeline'
 import { splitKeyframesAtTime } from './transformEngine'
 
 export const MIN_CLIP_DURATION = 0.15
@@ -21,11 +24,13 @@ export const MIN_CLIP_DURATION = 0.15
  */
 export function computeProjectSegments(
   videoClips: VideoClip[],
-  assetsById: Record<string, MediaAsset>
+  assetsById: Record<string, MediaAsset>,
+  silenceSettings?: SilenceSettings
 ): ProjectSegment[] {
   const segments: ProjectSegment[] = []
   let editedCursor = 0
   let cutIndex = 0
+  const silencesByAsset = new Map<string, ReturnType<typeof detectSilences>>()
 
   for (const clip of videoClips) {
     const asset = assetsById[clip.assetId]
@@ -36,17 +41,31 @@ export function computeProjectSegments(
     if (clipEnd - clipStart <= 0.04) continue
 
     const tokens = asset?.tokens ?? []
-    const cuts = tokens
-      .filter(
-        (t) =>
-          t.deleted &&
-          t.end > clipStart &&
-          t.start < clipEnd &&
-          t.end > t.start
-      )
-      .map((t) => ({
-        start: Math.max(clipStart, t.start),
-        end: Math.min(clipEnd, t.end),
+    let rawCuts: { start: number; end: number }[]
+    if (silenceSettings?.refineCutBoundaries && asset?.analysis) {
+      let silences = silencesByAsset.get(asset.id)
+      if (!silences) {
+        silences = detectSilences(
+          asset.analysis.rmsDb,
+          asset.analysis.frameDuration,
+          asset.analysis.duration,
+          silenceSettings
+        )
+        silencesByAsset.set(asset.id, silences)
+      }
+      rawCuts = resolveDeletionRanges(tokens, asset.duration, {
+        enabled: true,
+        silences,
+      })
+    } else {
+      rawCuts = resolveDeletionRanges(tokens, asset?.duration ?? clipEnd)
+    }
+
+    const cuts = rawCuts
+      .filter((c) => c.end > clipStart && c.start < clipEnd && c.end > c.start)
+      .map((c) => ({
+        start: Math.max(clipStart, c.start),
+        end: Math.min(clipEnd, c.end),
       }))
       .sort((a, b) => a.start - b.start)
 

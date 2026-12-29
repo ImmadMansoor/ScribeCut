@@ -617,6 +617,8 @@ export interface SilenceSettings {
   thresholdDb: number // e.g. -36
   minSilenceSec: number // e.g. 0.45
   paddingMs: number // e.g. 80
+  /** Experimental (default off): derive tighter cut edges from padded detected silences without mutating raw timestamps. */
+  refineCutBoundaries?: boolean
 }
 
 export type WhisperModelId =

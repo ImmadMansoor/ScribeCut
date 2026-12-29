@@ -257,22 +257,93 @@ export function buildTranscriptTokens(
   return result
 }
 
+export interface CutBoundaryRefinement {
+  enabled: boolean
+  silences: SilenceRange[]
+  /** Max unowned gap (sec) between a padded silence end and a deleted word's start. */
+  maxOnsetSnapSec?: number
+  /** Max sustained silence (sec) trimmed backward past a preceding word's end. */
+  maxTailTrimSec?: number
+}
+
+/**
+ * Resolves derived deletion ranges from tokens without mutating raw timestamps.
+ * When `refinement.enabled` is false (default), returns exact deleted token spans.
+ * When enabled:
+ * - A deleted phrase-leading word absorbs bounded unowned post-silence onset [s.end, word.start].
+ * - A deleted silence pill trims sustained trailing silence back to s.start without crossing the prior word.
+ */
+export function resolveDeletionRanges(
+  tokens: TranscriptToken[],
+  duration: number,
+  refinement?: CutBoundaryRefinement
+): { start: number; end: number }[] {
+  if (duration <= 0) return []
+  const ordered = [...tokens].sort((a, b) => a.start - b.start)
+  const useRefinement = Boolean(refinement?.enabled && refinement.silences.length > 0)
+  const silences = useRefinement ? refinement!.silences : []
+  const maxOnsetSnapSec = refinement?.maxOnsetSnapSec ?? 0.6
+  const maxTailTrimSec = refinement?.maxTailTrimSec ?? 0.8
+
+  const cuts: { start: number; end: number }[] = []
+
+  for (let i = 0; i < ordered.length; i++) {
+    const t = ordered[i]
+    if (!t.deleted || t.end <= t.start) continue
+
+    let start = Math.max(0, t.start)
+    const end = Math.min(duration, t.end)
+
+    if (useRefinement) {
+      let prevWord: TranscriptToken | null = null
+      for (let j = i - 1; j >= 0; j--) {
+        if (ordered[j].kind === 'word') {
+          prevWord = ordered[j]
+          break
+        }
+      }
+
+      if (t.kind === 'word') {
+        // Only snap backward to a padded silence edge when no word token sits between s.end and t.start
+        const precedingSilence = silences.find(
+          (s) =>
+            s.end <= t.start + 0.001 &&
+            t.start - s.end <= maxOnsetSnapSec &&
+            (!prevWord || s.end >= prevWord.end - 0.02)
+        )
+        if (precedingSilence) {
+          start = Math.min(start, Math.max(0, precedingSilence.end))
+        }
+      } else if (t.kind === 'silence') {
+        const overlapping = silences.find(
+          (s) => Math.min(s.end, t.end) - Math.max(s.start, t.start) >= 0.12
+        )
+        if (overlapping && overlapping.start < start && start - overlapping.start <= maxTailTrimSec) {
+          const minAllowed = prevWord ? prevWord.start + 0.08 : 0
+          start = Math.min(start, Math.max(minAllowed, overlapping.start))
+        }
+      }
+    }
+
+    if (end > start) {
+      cuts.push({ start, end })
+    }
+  }
+
+  return cuts.sort((a, b) => a.start - b.start)
+}
+
 /**
  * Computes contiguous kept segments by subtracting all deleted tokens from [0, duration].
  */
 export function computeKeptSegments(
   tokens: TranscriptToken[],
-  duration: number
+  duration: number,
+  refinement?: CutBoundaryRefinement
 ): KeptSegment[] {
   if (duration <= 0) return []
 
-  const cuts = tokens
-    .filter((t) => t.deleted && t.end > t.start)
-    .map((t) => ({
-      start: Math.max(0, t.start),
-      end: Math.min(duration, t.end),
-    }))
-    .sort((a, b) => a.start - b.start)
+  const cuts = resolveDeletionRanges(tokens, duration, refinement)
 
   // Merge overlapping or adjacent cuts (within 60ms)
   const mergedCuts: { start: number; end: number }[] = []
