@@ -129,10 +129,20 @@ export async function probeWebGpuAdapter(): Promise<GpuAdapterInfo> {
 export const WINDOWS_GPU_SETTINGS_CMD = `Start-Process "ms-settings:display-advancedgraphics"`
 
 /**
+ * Matches Transformers.js invalid cache/remote configuration errors so they are
+ * never misclassified as missing files or GPU failures.
+ */
+export function isInvalidModelConfigError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase()
+  return msg.includes('invalid configuration detected')
+}
+
+/**
  * Matches Transformers.js local-only / missing-model-file errors specifically,
- * without matching unrelated GPU errors that happen to contain the word "local".
+ * without matching configuration errors or unrelated GPU errors containing "local".
  */
 export function isLocalCacheMissError(err: unknown): boolean {
+  if (isInvalidModelConfigError(err)) return false
   const name =
     err && typeof err === 'object' && 'name' in err
       ? String((err as { name?: unknown }).name ?? '')
@@ -140,10 +150,9 @@ export function isLocalCacheMissError(err: unknown): boolean {
   if (name === 'ModelFileNotFoundError') return true
   const msg = (err instanceof Error ? err.message : String(err)).toLowerCase()
   return (
-    msg.includes('local_files_only=true') ||
-    msg.includes('env.allowremotemodels=false') ||
     msg.includes('file was not found locally at') ||
     msg.includes('local file missing at') ||
+    msg.includes('attempted to load a remote file from') ||
     msg.includes('could not locate file')
   )
 }
@@ -215,6 +224,17 @@ export function classifyPrepareFailure(
       isCacheMiss: false,
       isNetworkError: false,
       isGpuError: opts.targetDevice === 'webgpu',
+      message: rawMsg,
+    }
+  }
+
+  if (isInvalidModelConfigError(err)) {
+    return {
+      reason: 'other',
+      stage: 'session-create',
+      isCacheMiss: false,
+      isNetworkError: false,
+      isGpuError: false,
       message: rawMsg,
     }
   }

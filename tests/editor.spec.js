@@ -825,9 +825,10 @@ test('resolveBackendChoice handles missing metadata offline without downloading 
   expect(result).toEqual(['webgpu', true, true])
 })
 
-test('production prepare classifier distinguishes local-only cache miss from GPU error', async ({ page }) => {
+test('production prepare classifier distinguishes invalid config, cache miss, and GPU error', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { classifyPrepareFailure } = await import('/src/engine/gpuDiagnostics.ts')
+    const invalidCfg = new Error('Invalid configuration detected: local models are disabled (`env.allowLocalModels=false`) but you have requested to only use local models (`local_files_only=true`).')
     const missingCfg = new Error('`local_files_only=true` or `env.allowRemoteModels=false` and file was not found locally at "/onnx-community/whisper-base.en_timestamped/config.json".')
     missingCfg.name = 'ModelFileNotFoundError'
     const remoteBlocked = new Error('`local_files_only=true`, but attempted to load a remote file from: https://huggingface.co/test/config.json.')
@@ -835,6 +836,7 @@ test('production prepare classifier distinguishes local-only cache miss from GPU
     const devLost = new Error('File was not found locally at "x"')
     const timedOut = new Error('Model load (webgpu) timed out after 240000ms')
     return [
+      classifyPrepareFailure(invalidCfg, { targetDevice: 'webgpu' }),
       classifyPrepareFailure(missingCfg, { targetDevice: 'webgpu' }),
       classifyPrepareFailure(remoteBlocked, { targetDevice: 'webgpu' }),
       classifyPrepareFailure(gpuLocal, { targetDevice: 'webgpu' }),
@@ -843,6 +845,7 @@ test('production prepare classifier distinguishes local-only cache miss from GPU
     ].map(r => [r.reason, r.stage, r.isCacheMiss, r.isGpuError])
   })
   expect(result).toEqual([
+    ['other', 'session-create', false, false],
     ['cache-miss', 'model-download', true, false],
     ['cache-miss', 'model-download', true, false],
     ['device-error', 'session-create', false, true],

@@ -257,8 +257,7 @@ function attachSessionTracker(pipe: Transcriber): SessionRunTracker {
 async function getPipeline(
   jobId: number,
   modelId: string,
-  targetDevice: 'webgpu' | 'wasm',
-  cacheOnly = false
+  targetDevice: 'webgpu' | 'wasm'
 ): Promise<{ pipe: Transcriber; reused: boolean; adapterLabel: string | null }> {
   if (chainPoisoned || activeDeviceLost) {
     throw makeStageError(
@@ -311,7 +310,6 @@ async function getPipeline(
     pipe = await withTimeout(
       pipeline('automatic-speech-recognition', modelId, {
         device: targetDevice,
-        local_files_only: cacheOnly,
         dtype,
         progress_callback: (info: {
           status?: string
@@ -639,7 +637,7 @@ self.addEventListener('message', async (event: MessageEvent<TranscribeRequest | 
       return Promise.reject(err)
     }
     try {
-      const loaded = await getPipeline(0, msg.modelId, msg.device, true)
+      const loaded = await getPipeline(0, msg.modelId, msg.device)
       self.postMessage({
         type: 'prepared',
         device: msg.device,
