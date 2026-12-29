@@ -1000,6 +1000,81 @@ test('opt-in silence-edge cut refinement covers all four modes, preserves raw ti
     const twoPauseCuts = resolveDeletionRanges(twoPauseTokens, 2.0, { enabled: true, silences: twoPauses })
     const twoPauseKept = computeKeptSegments(twoPauseTokens, 2.0, { enabled: true, silences: twoPauses })
 
+    // Retained-word quiet-release guard (-48 dB):
+    // 1) Quiet final release (-42 dB at 0.90-0.98s inside retained "realistic." [0.72, 1.06]) blocks trim to 0.88s
+    const quietReleaseRms = Array.from({ length: 150 }, (_, i) => {
+      const t = i * 0.02
+      if (t >= 0.72 && t < 0.80) return -26
+      if (t >= 0.80 && t < 0.90) return -76
+      if (t >= 0.90 && t < 0.98) return -42.1
+      if (t >= 0.98 && t < 2.08) return -86
+      return -22
+    })
+    const qrSettings = { thresholdDb: -36, minSilenceSec: 0.45, paddingMs: 80, refineCutBoundaries: true }
+    const qrSilences = detectSilences(quietReleaseRms, 0.02, 3.0, qrSettings)
+    const qrPauseOnlyTokens = [
+      { id: 'w0', kind: 'word', text: 'realistic.', start: 0.72, end: 1.06, deleted: false },
+      { id: 's0', kind: 'silence', text: '0.9s', start: 1.06, end: 2.0, deleted: true },
+      { id: 'w1', kind: 'word', text: 'Next', start: 2.4, end: 2.7, deleted: false },
+    ]
+    const qrAsset = {
+      id: 'qr', kind: 'video', name: 'qr.webm', duration: 3.0, width: 1280, height: 720,
+      tokens: qrPauseOnlyTokens,
+      analysis: { rmsDb: quietReleaseRms, frameDuration: 0.02, duration: 3.0 },
+    }
+    const qrClip = [{ id: 'c1', assetId: 'qr', name: 'qr.webm', sourceStart: 0, sourceEnd: 3.0, volume: 1, muted: false }]
+    const qrPauseSegs = computeProjectSegments(qrClip, { qr: qrAsset }, qrSettings)
+    const qrPauseCuts = resolveDeletionRanges(qrPauseOnlyTokens, 3.0, {
+      enabled: true, silences: qrSilences, rmsDb: quietReleaseRms, frameDuration: 0.02,
+    })
+    // Guard does not shift original pause start later (even if pause starts inside prevWord) and clamps at prevWord.end if pause starts after it
+    const qrLaterPauseCuts = resolveDeletionRanges([
+      { id: 'w0', kind: 'word', text: 'realistic.', start: 0.72, end: 1.06, deleted: false },
+      { id: 's0', kind: 'silence', text: '0.9s', start: 1.12, end: 2.0, deleted: true },
+    ], 3.0, { enabled: true, silences: qrSilences, rmsDb: quietReleaseRms, frameDuration: 0.02 })
+    const qrEarlierPauseCuts = resolveDeletionRanges([
+      { id: 'w0', kind: 'word', text: 'realistic.', start: 0.72, end: 1.06, deleted: false },
+      { id: 's0', kind: 'silence', text: '1.0s', start: 1.0, end: 2.0, deleted: true },
+    ], 3.0, { enabled: true, silences: qrSilences, rmsDb: quietReleaseRms, frameDuration: 0.02 })
+
+    // 2) Clean safe trim: retained "more." [0.28, 0.64] stays <= -53.9 dB across [0.52, 0.64) -> trims cleanly to 0.52
+    const cleanTailRms = Array.from({ length: 120 }, (_, i) => {
+      const t = i * 0.02
+      if (t >= 0.28 && t < 0.44) return -25
+      if (t >= 0.44 && t < 0.52) return -48.5
+      if (t >= 0.52 && t < 0.54) return -53.9
+      if (t >= 0.54 && t < 2.08) return -100
+      return -22
+    })
+    const cleanTailSilences = detectSilences(cleanTailRms, 0.02, 2.4, qrSettings)
+    const cleanTailTokens = [
+      { id: 'w0', kind: 'word', text: 'more.', start: 0.28, end: 0.64, deleted: false },
+      { id: 's0', kind: 'silence', text: '1.4s', start: 0.64, end: 2.0, deleted: true },
+    ]
+    const cleanTailCuts = resolveDeletionRanges(cleanTailTokens, 2.4, {
+      enabled: true, silences: cleanTailSilences, rmsDb: cleanTailRms, frameDuration: 0.02,
+    })
+
+    // 3) Noisy fallback: room floor at -46 dB (> -48 dB guard, < -36 dB silence) keeps cut at word end 0.64
+    const noisyTailRms = cleanTailRms.map(db => Math.max(db, -46))
+    const noisyTailSilences = detectSilences(noisyTailRms, 0.02, 2.4, qrSettings)
+    const noisyTailCuts = resolveDeletionRanges(cleanTailTokens, 2.4, {
+      enabled: true, silences: noisyTailSilences, rmsDb: noisyTailRms, frameDuration: 0.02,
+    })
+
+    // 4a) Combined pause + following deleted word: retained "realistic." keeps -k (1.06), deleted "Next" still snaps back to 2.00
+    const qrCombinedTokens = qrPauseOnlyTokens.map(t => (t.id === 'w1' ? { ...t, deleted: true } : t))
+    const qrCombinedSegs = computeProjectSegments(
+      qrClip,
+      { qr: { ...qrAsset, tokens: qrCombinedTokens } },
+      qrSettings
+    )
+    // 4b) Explicitly deleted preceding word + deleted pause: guard does not block deleted word
+    const qrBothPrevDelTokens = qrPauseOnlyTokens.map(t => (t.id === 'w0' ? { ...t, deleted: true } : t))
+    const qrBothPrevDelCuts = resolveDeletionRanges(qrBothPrevDelTokens, 3.0, {
+      enabled: true, silences: qrSilences, rmsDb: quietReleaseRms, frameDuration: 0.02,
+    })
+
     return {
       matrix,
       largeGapCut: roundRanges(largeGapCut),
@@ -1012,6 +1087,15 @@ test('opt-in silence-edge cut refinement covers all four modes, preserves raw ti
       twoPauses: roundRanges(twoPauses),
       twoPauseCuts: roundRanges(twoPauseCuts),
       twoPauseKept: roundRanges(twoPauseKept),
+      qrSilences: roundRanges(qrSilences),
+      qrPauseCuts: roundRanges(qrPauseCuts),
+      qrPauseSegs: roundRanges(qrPauseSegs),
+      qrLaterPauseCuts: roundRanges(qrLaterPauseCuts),
+      qrEarlierPauseCuts: roundRanges(qrEarlierPauseCuts),
+      cleanTailCuts: roundRanges(cleanTailCuts),
+      noisyTailCuts: roundRanges(noisyTailCuts),
+      qrCombinedSegs: roundRanges(qrCombinedSegs),
+      qrBothPrevDelCuts: roundRanges(qrBothPrevDelCuts),
     }
   })
 
@@ -1055,6 +1139,16 @@ test('opt-in silence-edge cut refinement covers all four modes, preserves raw ti
   expect(result.twoPauses).toEqual([[0.28, 0.62], [0.96, 1.1]])
   expect(result.twoPauseCuts).toEqual([[1.1, 1.5]])
   expect(result.twoPauseKept).toEqual([[0, 1.1], [1.5, 2]])
+  // Retained-word quiet-release guard (-48 dB): protects final consonant, allows clean trim, blocks noisy trim, preserves combined cuts
+  expect(result.qrSilences).toEqual([[0.88, 2]])
+  expect(result.qrPauseCuts).toEqual([[1.06, 2]])
+  expect(result.qrPauseSegs).toEqual([[0, 1.06], [2, 3]])
+  expect(result.qrLaterPauseCuts).toEqual([[1.06, 2]])
+  expect(result.qrEarlierPauseCuts).toEqual([[1, 2]])
+  expect(result.cleanTailCuts).toEqual([[0.52, 2]])
+  expect(result.noisyTailCuts).toEqual([[0.64, 2]])
+  expect(result.qrCombinedSegs).toEqual([[0, 1.06], [2.7, 3]])
+  expect(result.qrBothPrevDelCuts).toEqual([[0.72, 1.06], [0.88, 2]])
 })
 
 test('Snap cuts toggle defaults off, supports undo/redo, and persists through UI Save and reopen', async ({ page }, info) => {
@@ -1067,6 +1161,7 @@ test('Snap cuts toggle defaults off, supports undo/redo, and persists through UI
   await page.locator('input[accept="video/*,audio/*"]').first().setInputFiles(file)
   await page.getByRole('button', { name: /Add snap-toggle\.webm to track/i }).click()
   await page.getByRole('button', { name: /^cuts$/i }).click()
+  await expect(page.getByText(/Preview cuts before exporting\. Snapping can remove speech missed by the transcript\./i)).toBeVisible()
   const checkbox = page.getByLabel(/Snap cuts to silence edges/i)
   await expect(checkbox).not.toBeChecked()
   await checkbox.check()

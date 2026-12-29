@@ -260,6 +260,12 @@ export function buildTranscriptTokens(
 export interface CutBoundaryRefinement {
   enabled: boolean
   silences: SilenceRange[]
+  /** Optional per-frame RMS dB envelope used to protect retained word endings from quiet consonant clipping. */
+  rmsDb?: number[]
+  /** Duration (sec) of each RMS frame in `rmsDb` (e.g., 0.02). */
+  frameDuration?: number
+  /** Peak dB threshold above which overlapping RMS frames block trimming a deleted pause into a retained word. */
+  retainedWordGuardDb?: number
   /** Max unowned gap (sec) between a padded silence end and a deleted word's start. */
   maxOnsetSnapSec?: number
   /** Max sustained silence (sec) trimmed backward past a preceding word's end. */
@@ -268,13 +274,33 @@ export interface CutBoundaryRefinement {
   clipBounds?: { start: number; end: number }
 }
 
+function hasRmsAboveThreshold(
+  rmsDb: number[],
+  frameDuration: number,
+  startSec: number,
+  endSec: number,
+  thresholdDb: number
+): boolean {
+  if (rmsDb.length === 0 || frameDuration <= 0 || endSec <= startSec + 1e-6) return false
+  const firstFrame = Math.max(0, Math.floor((startSec + 1e-6) / frameDuration))
+  const lastFrame = Math.min(
+    rmsDb.length - 1,
+    Math.ceil((endSec - 1e-6) / frameDuration) - 1
+  )
+  for (let idx = firstFrame; idx <= lastFrame; idx++) {
+    if (rmsDb[idx] > thresholdDb) return true
+  }
+  return false
+}
+
 /**
  * Resolves derived deletion ranges from tokens without mutating raw timestamps.
  * When `refinement.enabled` is false (default), returns exact deleted token spans.
  * When enabled:
  * - A deleted phrase-leading word absorbs bounded unowned post-silence onset [s.end, word.start]
  *   using the nearest preceding eligible silence (greatest s.end).
- * - A deleted silence pill trims sustained trailing silence back to s.start without crossing the prior word.
+ * - A deleted silence pill trims sustained trailing silence back to s.start without crossing the prior word,
+ *   and refuses to trim into a retained preceding word when any overlapping RMS frame exceeds `retainedWordGuardDb` (-48 dB).
  * - When `clipBounds` is provided, deleted tokens whose raw range does not overlap the clip are skipped
  *   so inferred onset/tail extensions never alter an unrelated trimmed clip.
  */
@@ -287,6 +313,9 @@ export function resolveDeletionRanges(
   const ordered = [...tokens].sort((a, b) => a.start - b.start)
   const useRefinement = Boolean(refinement?.enabled && refinement.silences.length > 0)
   const silences = useRefinement ? refinement!.silences : []
+  const rmsDb = refinement?.rmsDb
+  const frameDuration = refinement?.frameDuration ?? 0
+  const retainedWordGuardDb = refinement?.retainedWordGuardDb ?? -48
   const maxOnsetSnapSec = refinement?.maxOnsetSnapSec ?? 0.6
   const maxTailTrimSec = refinement?.maxTailTrimSec ?? 0.8
   const clipBounds = refinement?.clipBounds
@@ -344,7 +373,21 @@ export function resolveDeletionRanges(
         }
         if (overlapping && overlapping.start < start && start - overlapping.start <= maxTailTrimSec) {
           const minAllowed = prevWord ? prevWord.start + 0.08 : 0
-          start = Math.min(start, Math.max(minAllowed, overlapping.start))
+          let candidateStart = Math.min(start, Math.max(minAllowed, overlapping.start))
+          if (
+            prevWord &&
+            !prevWord.deleted &&
+            candidateStart < prevWord.end &&
+            rmsDb &&
+            rmsDb.length > 0 &&
+            frameDuration > 0
+          ) {
+            const extraEnd = Math.min(start, prevWord.end)
+            if (hasRmsAboveThreshold(rmsDb, frameDuration, candidateStart, extraEnd, retainedWordGuardDb)) {
+              candidateStart = Math.min(start, Math.max(candidateStart, prevWord.end))
+            }
+          }
+          start = candidateStart
         }
       }
     }

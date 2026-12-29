@@ -56,6 +56,8 @@ export function computeProjectSegments(
       rawCuts = resolveDeletionRanges(tokens, asset.duration, {
         enabled: true,
         silences,
+        rmsDb: asset.analysis.rmsDb,
+        frameDuration: asset.analysis.frameDuration,
         clipBounds: { start: clipStart, end: clipEnd },
       })
     } else {

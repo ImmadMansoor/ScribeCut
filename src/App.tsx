@@ -631,6 +631,8 @@ export default function App() {
               activeTranscriptAsset.analysis.duration,
               silence
             ),
+            rmsDb: activeTranscriptAsset.analysis.rmsDb,
+            frameDuration: activeTranscriptAsset.analysis.frameDuration,
           }
         : undefined
     const assetSegs = computeKeptSegments(

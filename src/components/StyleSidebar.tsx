@@ -2429,7 +2429,8 @@ export function StyleSidebar({
                   </div>
                   <div className="text-[10px] text-zinc-400 leading-snug">
                     Uses padded silence edges when deleting phrase-leading words or pauses.
-                    Raw timestamps stay unchanged.
+                    Raw timestamps stay unchanged. Preview cuts before exporting. Snapping
+                    can remove speech missed by the transcript.
                   </div>
                 </div>
                 <input
